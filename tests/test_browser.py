@@ -28,6 +28,24 @@ def _cookie(name, domain, expires=-1):
     return {"name": name, "value": "fixture", "domain": domain, "path": "/", "expires": expires}
 
 
+def test_windows_cookie_reader_is_busy_not_a_logged_out_account(tmp_path):
+    """有程序仅仅读取 Cookie 文件，也可能让 Chromium 启动成空会话。"""
+    if sys.platform != "win32":
+        pytest.skip("Windows 文件共享语义")
+    cfg = Config()
+    cfg.site.profile_dir = str(tmp_path)
+    path = tmp_path / "Default" / "Network" / "Cookies"
+    browser._check_profile_available(cfg.site.profile_dir)  # 第一次打开不用已有 profile
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"fixture")
+    with path.open("rb"):
+        with pytest.raises(state.Busy, match="占用"):
+            with browser.browser_session(cfg):
+                pytest.fail("文件占用时不应启动浏览器")
+    browser._check_profile_available(cfg.site.profile_dir)
+    assert path.read_bytes() == b"fixture"
+
+
 def test_login_paths_follow_config_when_working_directory_changes(tmp_path, monkeypatch):
     """终端与计划任务可能有不同的工作目录，但应打开同一个 profile 和导入文件。"""
     config_dir = tmp_path / "配置目录"

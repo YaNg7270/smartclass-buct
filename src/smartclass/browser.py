@@ -12,6 +12,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from .config import Config
 from .runtime import bundled_file
+from .state import Busy
 
 # 首页由服务端提供 userInfo，游客的 UserID 为 0；元素缺失或初始 CSS 均不能证明登录。
 _ACCOUNT_READY = """() => {
@@ -35,6 +36,32 @@ def _log(msg: str) -> None:
     print(f"[browser] {msg}", file=sys.stderr, flush=True)
 
 
+def _check_profile_available(profile: str) -> None:
+    """Windows 上外部读者也会阻止 Chromium 独占 Cookie 库，导致它悄悄以游客身份运行。"""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    open_file = kernel.CreateFileW
+    open_file.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                          wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    open_file.restype = wintypes.HANDLE
+    path = Path(profile) / "Default" / "Network" / "Cookies"
+    # GENERIC_READ、无共享、OPEN_EXISTING：不创建、不读取、不更改文件。
+    handle = open_file(str(path), 0x80000000, 0, None, 3, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        error = ctypes.get_last_error()
+        if error in (2, 3):  # 首次使用，文件/目录尚不存在
+            return
+        if error in (32, 33):  # 共享冲突或锁冲突
+            raise Busy("校园浏览器资料正被其他进程占用。请等它释放后重试，无需重新登录。")
+        raise OSError(error, f"校园浏览器资料不可用，请检查文件权限：{path}")
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle(handle)
+
+
 @contextmanager
 def browser_session(cfg: Config, headed: bool = False):
     """打开持久化浏览器上下文（复用 profile 里的登录态）。
@@ -43,6 +70,7 @@ def browser_session(cfg: Config, headed: bool = False):
     """
     from playwright.sync_api import sync_playwright
 
+    _check_profile_available(cfg.site.profile_dir)
     with sync_playwright() as pw:
         ctx = pw.chromium.launch_persistent_context(
             user_data_dir=cfg.site.profile_dir,
