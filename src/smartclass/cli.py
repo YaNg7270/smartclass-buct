@@ -21,7 +21,7 @@ from . import scheduler
 from . import streams as streams_mod
 from . import videoops as videoops_mod
 from . import vision as vision_mod
-from .browser import browser_session, cookie_header, ensure_logged_in
+from .browser import LoginRequired, browser_session, cookie_header, ensure_logged_in
 from .config import Config, load_config
 from .discover import discover, filter_sessions
 from .grouping import Lecture, group_sessions
@@ -105,8 +105,8 @@ def cmd_login(args) -> int:
     cfg = load_config(args.config)
     with browser_session(cfg, headed=True) as (_, page):
         ensure_logged_in(page, cfg, headed=True, interactive=True)
-        clear_login_needed(cfg)
-        print("登录态已保存到 profile，后续命令无需再登。")
+    clear_login_needed(cfg)
+    print("登录状态已保存在本机，后续命令会复用学校仍认可的会话。")
     return 0
 
 
@@ -539,12 +539,10 @@ def cmd_daily(args) -> int:
                     a.course = c
                     a.headed = False
                     _run_pipeline(cfg, a, date, date)
-            except (RuntimeError, TimeoutError) as exc:
-                if "登录" in str(exc):
-                    print(f"\n[daily] 登录已失效：{exc}")
-                    mark_login_needed(cfg, str(exc))
-                    return 2
-                raise
+            except LoginRequired as exc:
+                print(f"\n[daily] 登录已失效：{exc}")
+                mark_login_needed(cfg, str(exc))
+                return 2
             clear_login_needed(cfg)
             print(f"\n[daily] 完成，返回码 {rc}")
             return rc

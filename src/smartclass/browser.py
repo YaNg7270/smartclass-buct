@@ -6,13 +6,29 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from .config import Config
 from .runtime import bundled_file
 
-# 未登录时顶部导航里可见的登录区域
-LOGIN_ITEM = "li.login_area"
+# 首页由服务端提供 userInfo，游客的 UserID 为 0；元素缺失或初始 CSS 均不能证明登录。
+_ACCOUNT_READY = """() => {
+    const id = window.userInfo?.[0]?.UserID;
+    if (typeof id === 'number' || (typeof id === 'string' && id.trim())) {
+        if (Number(id) > 0) return 'member';
+        if (Number(id) === 0) return 'guest';
+    }
+    const name = document.querySelector('.personal_img #user_name');
+    if (name?.getClientRects().length && name.textContent.trim()) return 'member';
+    if (document.querySelector('li.login_area')?.getClientRects().length) return 'guest';
+    return false;
+}"""
+
+
+class LoginRequired(RuntimeError):
+    """校园平台明确要求本人验证。网络异常和页面改版不属于此类。"""
 
 
 def _log(msg: str) -> None:
@@ -30,96 +46,83 @@ def browser_session(cfg: Config, headed: bool = False):
     with sync_playwright() as pw:
         ctx = pw.chromium.launch_persistent_context(
             user_data_dir=cfg.site.profile_dir,
+            channel="chromium",
             executable_path=bundled_file("chromium", "chrome.exe"),
             headless=not headed,
-            args=["--disable-blink-features=AutomationControlled"],
+            args=["--disable-blink-features=AutomationControlled", "--restore-last-session"],
             viewport={"width": 1440, "height": 900},
         )
         try:
-            _load_storage_state(ctx, cfg)
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             page.set_default_timeout(30000)
             yield ctx, page
         finally:
-            try:
-                ctx.close()
-            except Exception:
-                pass
+            ctx.close()
 
 
-def _load_storage_state(ctx, cfg: Config) -> None:
-    """把 storage state 文件里的 cookie + localStorage 注入上下文。
-
-    注意：本站接口的鉴权还依赖 localStorage 里的 platform_token / csrkKeyNew，
-    只注入 cookie 是不够的。
-    """
+def _load_storage_state(ctx, cfg: Config) -> bool:
+    """仅在个人 profile 未登录时，尝试导入指定文件中本站尚未到期的状态。"""
     path = cfg.site.storage_state
     if not path:
-        return
+        return False
     p = Path(path)
     if not p.is_file():
         _log(f"storage_state 文件不存在，忽略：{p}")
-        return
+        return False
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except Exception as exc:
-        _log(f"读取 storage_state 失败：{exc}")
-        return
-
-    cookies = data.get("cookies") or []
-    if cookies:
-        ctx.add_cookies(cookies)
-        _log(f"已注入 {len(cookies)} 个 cookie（来自 {p.name}）")
-
-    for origin in data.get("origins") or []:
-        items = origin.get("localStorage") or []
-        if not items:
-            continue
-        try:
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
+        site = urlsplit(cfg.site.base_url)
+        host = site.hostname
+        cookies = [c for c in data.get("cookies", [])
+                   if (c["domain"] == host or
+                       (c["domain"].startswith(".") and
+                        (host == c["domain"][1:] or host.endswith(c["domain"]))))
+                   and (c.get("expires", -1) == -1 or c["expires"] > time.time())]
+        if cookies:
+            ctx.add_cookies(cookies)
+        items = next((o.get("localStorage", []) for o in data.get("origins", [])
+                      if _origin(o["origin"]) == _origin(cfg.site.base_url)), [])
+        if items:
+            # 空白同源文档：不让站点脚本先发未认证请求，也不在以后的页面反复覆盖新 token。
             pg = ctx.new_page()
-            pg.goto(origin["origin"], wait_until="domcontentloaded")
-            pg.evaluate(
-                "items => { for (const it of items) localStorage.setItem(it.name, it.value); }",
-                items,
-            )
-            pg.close()
-            _log(f"已注入 {len(items)} 项 localStorage（{origin['origin']}）")
-        except Exception as exc:
-            _log(f"注入 localStorage 失败：{exc}")
+            try:
+                url = urljoin(cfg.site.base_url, "/__scls_import__")
+                pg.route(url, lambda route: route.fulfill(content_type="text/html", body=""))
+                pg.goto(url)
+                pg.evaluate("a => { for (const i of a) localStorage.setItem(i.name, i.value); }", items)
+            finally:
+                pg.close()
+        return bool(cookies or items)
+    except Exception as exc:
+        # Playwright 异常正文可能含导入的凭据。
+        _log(f"未能导入 storage_state（{type(exc).__name__}），保留原文件。")
+        return False
 
 
-def _header_ready(page) -> None:
-    """顶部导航由 JS 渲染，等它出来再判断登录态（否则会误判）。"""
-    try:
-        page.wait_for_selector(LOGIN_ITEM, state="attached", timeout=20000)
-    except Exception:
-        pass
-
-
-def _is_logged_out(page) -> bool:
-    """未登录时 <li class="login_area"> 可见（display:list-item），已登录时被隐藏。
-
-    找不到该区域（例如已跳到统一身份认证页、或页面还没渲染）时**保守判为未登录**，
-    宁可多问一次也不要带着失效会话往下跑。
-    """
-    try:
-        loc = page.locator(LOGIN_ITEM)
-        if loc.count() > 0:
-            return loc.first.is_visible()
-    except Exception:
-        pass
-    return True
+def _origin(url: str) -> tuple:
+    p = urlsplit(url)
+    return p.scheme, p.hostname, p.port or (443 if p.scheme == "https" else 80)
 
 
 def is_logged_in(page, cfg: Config) -> bool:
-    """访问首页，判断顶部导航是否仍显示「登录」。"""
-    page.goto(urljoin(cfg.site.base_url, "/Default.aspx"), wait_until="domcontentloaded")
-    _header_ready(page)
-    try:
-        return not _is_logged_out(page)
-    except Exception as exc:
-        _log(f"登录检测异常：{exc}")
+    """只访问正常首页。只有明确识别出游客或登录页才要求手工验证。"""
+    response = page.goto(urljoin(cfg.site.base_url, "/Default.aspx"), wait_until="domcontentloaded")
+    if not response or response.status >= 400:
+        raise RuntimeError(f"校园首页访问失败（HTTP {response.status if response else '无响应'}）。")
+    u = urlsplit(page.url)
+    if _origin(page.url) != _origin(cfg.site.base_url):
+        # 认证跳转需有明确的表单信号；代理、维护页不能触发重新登录通知。
+        if (u.scheme == "https" and (u.hostname or "").endswith(".buct.edu.cn")
+                and page.locator('input[type="password"]:visible').count()):
+            return False
+        raise RuntimeError("校园首页跳转到未识别的站点，请检查网络后重试。")
+    if u.path.lower() == "/login.aspx":
         return False
+    try:
+        account = page.wait_for_function(_ACCOUNT_READY, timeout=20000)
+    except PlaywrightTimeout as exc:
+        raise RuntimeError("校园首页未返回身份信息，请检查网络或页面状态后重试。") from exc
+    return account.json_value() == "member"
 
 
 def ensure_logged_in(page, cfg: Config, headed: bool, interactive: bool = True) -> None:
@@ -127,30 +130,39 @@ def ensure_logged_in(page, cfg: Config, headed: bool, interactive: bool = True) 
     if is_logged_in(page, cfg):
         _log("登录态有效")
         return
+    if _load_storage_state(page.context, cfg) and is_logged_in(page, cfg):
+        _log("已恢复配置中指定的登录态")
+        return
 
-    if not interactive:
-        raise RuntimeError(
-            "登录已失效。请先运行 `scls login` 在弹出的浏览器里手工登录。"
-        )
+    if not interactive or not headed:
+        raise LoginRequired("校园平台要求验证，请运行 `scls login` 手工登录一次。")
 
-    _log("登录已失效，请在弹出的浏览器窗口里手工完成登录（不会代填账号密码）。")
-    if not headed:
-        raise RuntimeError("需要重新登录，但当前是无头模式，请加 --headed 或运行 `scls login`。")
-
-    _log("等待登录中——期间不会刷新页面，请慢慢操作。")
-    host = urljoin(cfg.site.base_url, "/").split("//")[-1].split("/")[0]
-    deadline = time.time() + cfg.site.login_timeout
-    while time.time() < deadline:
-        time.sleep(2)
+    _log("请在校园页面手工登录。等待期间不会刷新页面。")
+    ctx = page.context
+    previous_tabs = set(ctx.pages) - {page}
+    deadline = time.monotonic() + cfg.site.login_timeout
+    while time.monotonic() < deadline:
+        for tab in ctx.pages:
+            if tab in previous_tabs or _origin(tab.url) != _origin(cfg.site.base_url):
+                continue
+            try:
+                if tab.evaluate(_ACCOUNT_READY) == "member":
+                    break
+            except Exception:
+                pass  # 登录跳转中，下一次检查新的文档
+        else:
+            page.wait_for_timeout(1000)
+            continue
+        # 只有在已完成页面出现后才导航；独立标签页验证跨页面鉴权，不打断手工操作。
+        check = ctx.new_page()
         try:
-            # 只读检测：绝不 page.goto，否则会把用户正在操作的登录页刷掉
-            if host in page.url and not _is_logged_out(page):
-                _log("检测到已登录，继续。")
-                page.wait_for_timeout(1500)
+            if is_logged_in(check, cfg):
+                _log("校园平台已确认登录。")
                 return
-        except Exception:
-            pass
-    raise TimeoutError(f"等待登录超时（{cfg.site.login_timeout}s）。")
+        finally:
+            check.close()
+        page.wait_for_timeout(1000)
+    raise LoginRequired(f"等待手工登录超时（{cfg.site.login_timeout}s）。")
 
 
 def cookie_header(ctx) -> str:

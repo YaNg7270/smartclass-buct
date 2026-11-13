@@ -1,17 +1,28 @@
 # smartclass-buct（`scls`）
 
-北京化工大学课堂录播工作台。选择课程和日期即可整理录播，查看逐字稿、课件、作业要求和笔记，也可生成 Obsidian 复习资料。
+`main` 开发北京化工大学课堂录播的无头命令行工具。按课程和日期抓取录播后，用百炼 Qwen 转写语音，整理课件、作业要求和课堂笔记，也可生成 Obsidian 复习资料。Windows Portable 桌面版已暂停开发，保存在分支 `portable/frozen-2026-11-13`。
 
 > 仅用于处理本人在校平台上有权限访问的课程录播，供个人复习使用。
 > 工具不会代填账号密码/验证码，登录一律由本人手工完成。
 
-## 学生首次使用
+## 从源码运行
 
-1. 从分发者处取得 `SmartClass-Windows-x64.exe` 和自己的学习配置 JSON，把 EXE 放在有写入权限的文件夹，双击打开。若使用同学提供的局域网服务，先连接约定的 Wi-Fi。
-2. 在工作台点击「导入配置」，选中收到的 JSON，等到出现「配置已导入」。使用自己的模型服务时，也可在「学习配置」里手动填写三种接口。
-3. 点击「登录校园平台」，在任务中心启动登录，在打开的校园页面手工验证。回到工作台点击「选择课程」，填写课程名和日期，点击「下载并整理课程」。完成后在「课程资料」里阅读。
+在 Windows 上安装 Python 3.11 或以上版本，并将 FFmpeg 和 FFprobe 加入 PATH。在仓库根目录执行：
 
-已在 Windows 11 x64 上运行原生桌面程序。EXE 内含 Python、Qt、Chromium、FFmpeg 和 FFprobe，首次启动会解包到临时目录。课程和个人配置分别保存在 EXE 旁的 `data/` 与 `smartclass.toml`。Windows 10、Windows ARM 和其他同学的设备仍须实际验证。macOS、Linux 需要各自的构建产物。
+```powershell
+python -m pip install -e .
+python -m playwright install chromium
+```
+
+首次配置时，将 `config.example.toml` 复制为 `smartclass.toml`。已有该文件时直接编辑。模板的 `[asr]` 使用百炼 `dashscope` 协议和 `qwen-audio-3.1-asr-flash` 模型。按北京业务空间 CSV 填写 `dashScope` 地址和 `apiKey`，在 `[vision]` 和 `[digest]` 分别填写课件和笔记服务的地址、密钥及模型。个人密钥只写入本机配置。[配置说明](docs/项目文档.md#42-最小配置)
+
+### 快速开始
+
+```powershell
+scls login                                  # 首次使用时，在浏览器中手工登录
+scls list --date 2026-10-12                  # 无头列出当天课程
+scls run --course 化工导论 --date 2026-10-12  # 无头下载并整理整课
+```
 
 ## 文档
 
@@ -39,21 +50,19 @@ smartclass-buct/
 └── README.md
 ```
 
-## 从源码运行
+## Windows Portable 桌面版（暂停开发）
 
-```bash
-# 依赖：Python ≥3.11、ffmpeg（需在 PATH）
-cd smartclass-buct
-python -m pip install -e .
-python -m playwright install chromium      # 首次
-scls desktop                               # 原生桌面工作台
-```
+1. 从分发者处取得 `SmartClass-Windows-x64.exe` 和自己的学习配置 JSON，把 EXE 放在有写入权限的文件夹，双击打开。若使用同学提供的局域网服务，先连接约定的 Wi-Fi。
+2. 在工作台点击「导入配置」，选中收到的 JSON，等到出现「配置已导入」。使用自己的模型服务时，也可在「学习配置」里手动填写三种接口。
+3. 点击「登录校园平台」，在任务中心启动登录，在打开的校园页面手工验证。回到工作台点击「选择课程」，填写课程名和日期，点击「下载并整理课程」。完成后在「课程资料」里阅读。
 
-首次从源码配置百炼语音转写时，复制 `config.example.toml` 为 `smartclass.toml`。模板选用 `qwen-audio-3.1-asr-flash`。在 `[asr]` 填写北京业务空间 CSV 中的 `dashScope` 地址和 `apiKey`，在 `[vision]` 和 `[digest]` 分别填写原课件和笔记服务的地址、密钥及模型。个人密钥只写入本机的 `smartclass.toml`。已有配置可按示例更新对应字段。[项目文档 §4.2](docs/项目文档.md#42-最小配置)
+已在 Windows 11 x64 上运行原生桌面程序。EXE 内含 Python、Qt、Chromium、FFmpeg 和 FFprobe，首次启动会解包到临时目录。课程和个人配置分别保存在 EXE 旁的 `data/` 与 `smartclass.toml`。Windows 10、Windows ARM 和其他同学的设备仍须实际验证。macOS、Linux 需要各自的构建产物。
+
+要在 `main` 从源码启动旧桌面或运行包含桌面界面的全量测试，先执行 `python -m pip install -e ".[desktop]"` 安装 Qt。桌面入口为 `scls desktop`。
 
 ## 打包
 
-分发给 Windows x64 用户时，在构建机运行 `portable/prepare.py` 后，用 PyInstaller 构建 `portable/SmartClass.spec`。生成的单文件位于 `dist/SmartClass-Windows-x64.exe`。构建环境和完整命令见[携带版构建说明](portable/README.md)。
+要重建冻结的 Windows x64 携带版，请在 `portable/frozen-2026-11-13` 分支按[携带版构建说明](portable/README.md)操作。生成的单文件位于 `dist/SmartClass-Windows-x64.exe`。
 
 下列命令用于生成 Python wheel 和源码包。
 
@@ -73,13 +82,7 @@ wheel 自带 Web 前端模板与静态文件；`scls serve` 开箱即用。
 
 阈值可配 `[grouping] max_gap_minutes`；`scls list` 会把分组结果直接打出来供核对。
 
-## 快速开始
-
-```bash
-scls login                       # 首次：有头打开浏览器，手工登录一次
-scls list --date 2026-10-12      # 看当天有哪些整课
-scls run --course 化工导论 --date 2026-10-12   # 抓取 + 处理
-```
+## 整课产物
 
 产物（整课包，直接放在日期目录下）：
 
@@ -141,7 +144,6 @@ scls run --date 2026-10-09 --course 物理化学(Ⅰ)       # ✗ PowerShell 报
 
 | 命令 | 用途 |
 |---|---|
-| `scls desktop` | 打开原生桌面工作台 |
 | `scls login` | 有头登录并保存登录态 |
 | `scls list` | 列出课时（按整课分组） |
 | `scls run` | 抓取 + 处理 |
@@ -154,6 +156,7 @@ scls run --date 2026-10-09 --course 物理化学(Ⅰ)       # ✗ PowerShell 报
 | `scls prune` | 对已有数据补做视频压缩/删除 |
 | `scls schedule install\|remove\|show` | Windows 计划任务管理 |
 | `scls asr` / `slides` / `digest --run <目录>` | 分阶段重跑（幂等） |
+| `scls desktop` | 打开旧桌面工作台（需安装 `desktop` 可选依赖） |
 
 ### 下载完成但处理中断怎么办
 
@@ -231,15 +234,14 @@ scls prune --keep-video compressed      # 对历史数据补做
 
 实测（2026-10-16 物理化学，3 个小节，1080p）：整课 **146 秒**（不含压缩）；
 原来同一节要 **16~18 分钟**。加上 GPU 压缩约 4~5 分钟/节，5 节整课约 20 分钟。
-同次实测中，`gemini-3-flash` 转写一个 10 分钟音频块用时 **7~13 秒**，`gemini-3.8-flash-high` 用时 **49 秒**。接收者实际使用的模型由学习配置或服务商提供。
+这次测试使用旧的 Gemini 转写配置。`gemini-3-flash` 转写一个 10 分钟音频块用时 **7~13 秒**，`gemini-3.8-flash-high` 用时 **49 秒**。要测当前 Qwen 配置的耗时，可使用下方的 `scls bench`。
 
 如果网关只允许串行（`gateway=1`），仍有约 2 倍（主要靠阶段重叠和去重）。
 
 ### 先测一下你的网关能吃多少并发
 
-```bash
-scls bench --run "data/物理化学(Ⅰ)/2026-10-16/0800-1030/parts/0800-0845" \
-           --stage asr,ocr --concurrency 1,2,4,6
+```powershell
+scls bench --run "data/物理化学(Ⅰ)/2026-10-16/parts/0800-0845" --stage asr,ocr --concurrency 1,2,4,6
 ```
 
 它使用已缓存的 `audio/chunks/*.mp3` 和 `frames/*.jpg`，输出每种模型和并发度下的墙钟时间、平均每个音频块或 OCR 批次分摊的耗时、字数及与已有文本的相似度。
@@ -283,7 +285,7 @@ scls schedule remove            # 卸载
 
 - 日志：`data/_logs/<日期>_daily.log`（计划任务另有一份 `schtasks.log`）
 - **登录失效**：退出码 `2`，写 `data/_state/login-needed.txt`，并弹一个 Windows 通知——
-  不会静默失败。失效后手工 `scls login` 即可。
+  学校明确要求验证时再运行 `scls login`；普通网络故障不会触发重新登录通知。
 - 文件锁 `data/_state/<name>.lock`：同一时刻只允许一个抓取进程，避免和手动运行抢浏览器 profile。
 - 计划任务**只在已登录的桌面会话里触发**，睡眠/关机时不跑。
 
@@ -328,7 +330,8 @@ scls schedule remove            # 卸载
 
 ## 已知限制
 
-- 登录会过期，需重新 `scls login`（或加 `--headed` 现场登录）。定时任务因此不是完全无人值守。
+- 平时直接运行 `scls list`、`scls run` 或 `scls daily`，它们会复用同一份浏览器登录状态。
+  学校让会话到期、撤销会话或你主动退出后，仍须手工 `scls login`（也可用 `--headed` 现场登录）。
 - 列表接口若改版（字段名或翻页参数变化），`discover.ListPager` 可能拉不全；
   日志会出现「警告：翻页后仍未取到 … 课时」，此时用 `--date` 单日核对。
 - 并发上限取决于所选服务与上游账号。日志出现「被限流」时把

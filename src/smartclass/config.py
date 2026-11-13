@@ -24,7 +24,7 @@ class SiteConfig:
     profile_dir: str = str(Path.home() / ".smartclass-buct" / "profile")
     # 登录等待时长（秒），超时视为失败
     login_timeout: int = 300
-    # 可选：Playwright storage state 文件（导出自其它已登录会话），先注入再启动
+    # 可选：仅在现有会话失效时尝试的 Playwright 登录态文件；相对路径按 TOML 所在目录解析
     storage_state: str = ""
 
 
@@ -206,6 +206,12 @@ def load_config(path: str | None = None) -> Config:
             _apply(cfg.tls, raw.get("tls"))
             _apply(cfg.schedule, raw.get("schedule"))
             break
+
+    # 从命令行、Web 或计划任务启动时，同一份配置必须使用同一个登录目录。
+    anchor = Path(cfg.config_path).parent
+    cfg.site.profile_dir = str((anchor / Path(cfg.site.profile_dir).expanduser()).resolve())
+    if cfg.site.storage_state:
+        cfg.site.storage_state = str((anchor / Path(cfg.site.storage_state).expanduser()).resolve())
 
     # 环境变量兜底（便于临时切网关）
     if os.environ.get("SCLS_GATEWAY_URL"):
