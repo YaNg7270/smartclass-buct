@@ -22,11 +22,16 @@ def bundled_file(*parts: str) -> Path | None:
     return Path(sys._MEIPASS, *parts)
 
 
+def is_distribution_build() -> bool:
+    profile = bundled_file("distribution", "model.json")
+    return profile is not None and profile.is_file()
+
+
 def portable_user_root() -> Path | None:
     if portable_root() is None:
         return None
     local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    return local / "SmartClass-Competition"
+    return local / ("SmartClass-Distribution" if is_distribution_build() else "SmartClass-Competition")
 
 
 def apply_portable_defaults(cfg: Config) -> None:

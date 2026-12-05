@@ -56,6 +56,34 @@ def test_frozen_schedule_uses_durable_exe_and_config(tmp_path, monkeypatch):
     assert task == subprocess.list2cmdline([str(exe), "daily", "--config", cfg.config_path])
 
 
+def test_distribution_uses_its_own_profile_without_jury_expiry(tmp_path, monkeypatch):
+    unpacked = tmp_path / "_MEI123"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(unpacked), raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "改过名字.exe"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "用户应用数据"))
+    for var in ("SCLS_CONFIG", "SCLS_GATEWAY_URL", "SCLS_GATEWAY_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    jury_profile = unpacked / "jury" / "model.json"
+    jury_profile.parent.mkdir(parents=True)
+    url = "https://dashscope.aliyuncs.com/api/v1"
+    jury_profile.write_text(json.dumps({"url": url, "key": "mock-jury"}), encoding="utf-8")
+    assert load_config().jury_service == "unavailable"
+
+    distribution_profile = unpacked / "distribution" / "model.json"
+    distribution_profile.parent.mkdir()
+    distribution_profile.write_text(json.dumps({"url": url, "key": "mock-distribution"}), encoding="utf-8")
+    cfg = load_config()
+    data_root = tmp_path / "用户应用数据" / "SmartClass-Distribution"
+    assert cfg.config_path == str(data_root / "smartclass.toml")
+    assert cfg.site.profile_dir == str(data_root / "data" / "_profile")
+    assert cfg.paths.runs_root == str(data_root / "data")
+    assert cfg.jury_service == "active"
+    for mode in ("asr", "vision", "digest"):
+        assert endpoint(cfg, mode)[1] == "mock-distribution"
+
+
 def test_jury_profile_is_temporary_and_only_uses_the_approved_gateway(tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
 

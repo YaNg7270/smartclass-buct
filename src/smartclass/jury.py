@@ -1,4 +1,4 @@
-"""读取比赛包的限期模型配置。仅供分发者生成的评委包使用。"""
+"""读取评委和分发包随附的模型配置。"""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from .runtime import bundled_file
+from .runtime import bundled_file, is_distribution_build
 
 
 def is_beijing_dashscope(url: str) -> bool:
@@ -27,20 +27,22 @@ def apply_jury_profile(cfg) -> None:
             section.gateway_url or section.gateway_key for section in (cfg.asr, cfg.vision, cfg.digest)):
         return
 
-    path = bundled_file("jury", "model.json")
+    distribution = is_distribution_build()
+    path = bundled_file("distribution" if distribution else "jury", "model.json")
     if path is None or not path.is_file():
         return
     try:
         profile = json.loads(path.read_text(encoding="utf-8"))
-        expires = datetime.fromisoformat(profile["expires"])
+        expires = None if distribution else datetime.fromisoformat(profile["expires"])
         url, key = profile["url"], profile["key"]
-        if (expires.utcoffset() is None or not isinstance(url, str) or not is_beijing_dashscope(url)
+        if ((expires is not None and expires.utcoffset() is None)
+                or not isinstance(url, str) or not is_beijing_dashscope(url)
                 or not isinstance(key, str) or not key.strip()):
             raise ValueError
     except (OSError, ValueError, KeyError, TypeError):
         cfg.jury_service = "unavailable"
         return
-    if datetime.now(timezone.utc) >= expires:
+    if expires is not None and datetime.now(timezone.utc) >= expires:
         cfg.jury_service = "expired"
         return
 

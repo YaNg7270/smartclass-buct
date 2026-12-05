@@ -10,6 +10,7 @@ python -m venv build\portable-env
 & .\build\portable-env\Scripts\python portable\prepare.py
 $env:PYINSTALLER_CONFIG_DIR = Join-Path (Get-Location) 'build\pyinstaller-cache'
 Remove-Item Env:\SCLS_JURY_PROFILE -ErrorAction SilentlyContinue
+Remove-Item Env:\SCLS_DISTRIBUTION_PROFILE -ErrorAction SilentlyContinue
 & .\build\portable-env\Scripts\python -m PyInstaller --clean --noconfirm --workpath build\portable-pyi --distpath dist portable\SmartClass.spec
 Get-Item -LiteralPath .\dist\SmartClass-Competition-Windows-x64.exe | Select-Object Name,Length
 Get-FileHash -Algorithm SHA256 -LiteralPath .\dist\SmartClass-Competition-Windows-x64.exe
@@ -38,6 +39,28 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\dist\jury\SmartClass-Competition-W
 ```
 
 评委版内置的临时密钥可以从 EXE 提取。将 `dist/jury/SmartClass-Competition-Windows-x64.exe` 只通过私下渠道发给本次评委。应用对内置评委授权的默认有效期为 15 天，也可以在模型服务提供方随时吊销密钥。
+
+## 内置模型服务的分发版
+
+使用获准分发的独立百炼密钥 CSV。分发版没有应用内到期日，模型服务有效性由百炼控制。此 EXE 包含可提取的长期密钥。
+
+```powershell
+$distributionProfile = Join-Path (Get-Location) 'build\distribution-private\model.json'
+& .\build\portable-env\Scripts\python portable\prepare_jury.py 'C:\本地非公开目录\分发密钥.csv' --distribution --output $distributionProfile
+if ($LASTEXITCODE -ne 0) { throw '分发配置生成失败' }
+Remove-Item Env:\SCLS_JURY_PROFILE -ErrorAction SilentlyContinue
+$env:SCLS_DISTRIBUTION_PROFILE = $distributionProfile
+try {
+    & .\build\portable-env\Scripts\python -m PyInstaller --clean --noconfirm --workpath build\portable-distribution-pyi --distpath dist\distribution portable\SmartClass.spec
+    if ($LASTEXITCODE -ne 0) { throw '分发版构建失败' }
+} finally {
+    Remove-Item Env:\SCLS_DISTRIBUTION_PROFILE
+    Remove-Item -LiteralPath $distributionProfile
+}
+Get-FileHash -Algorithm SHA256 -LiteralPath .\dist\distribution\SmartClass-Distribution-Windows-x64.exe
+```
+
+分发版的配置、登录资料和日志使用 `%LOCALAPPDATA%\SmartClass-Distribution`，课堂成果保存在「课堂手记资料（分发版）」。
 
 ## 启动
 

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from .. import gateway
 from ..config import REPO_ROOT, load_config
-from ..runtime import bundled_file, portable_root
+from ..runtime import bundled_file, is_distribution_build, portable_root
 from ..state import log_dir, state_dir
 from ..web.jobs import JobManager
 from .demo import demo_lectures, run_demo
@@ -157,7 +157,8 @@ class CompetitionWindow(QMainWindow):
         self.reports: dict[str, Path] = {}
         self.latest_log = ""
 
-        self.setWindowTitle("课堂手记")
+        self.distribution_build = is_distribution_build()
+        self.setWindowTitle("课堂手记 · 分发版" if self.distribution_build else "课堂手记")
         self.setMinimumSize(780, 565)
         self.resize(1220, 790)
         root = QWidget()
@@ -197,7 +198,7 @@ class CompetitionWindow(QMainWindow):
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
         mark.setFixedSize(36, 36)
         header.addWidget(mark)
-        header.addWidget(label("课堂手记", "brand"))
+        header.addWidget(label(self.windowTitle(), "brand"))
         header.addStretch()
         self.connection = label("尚未连接校园", "quiet")
         header.addWidget(self.connection)
@@ -367,7 +368,8 @@ class CompetitionWindow(QMainWindow):
             if not location:
                 raise OSError("未找到桌面目录。")
             parent = Path(location)
-        return (parent / OUTPUT_FOLDER).resolve()
+        folder = f"{OUTPUT_FOLDER}（分发版）" if self.distribution_build else OUTPUT_FOLDER
+        return (parent / folder).resolve()
 
     def _describe_output(self):
         try:

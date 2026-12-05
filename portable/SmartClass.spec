@@ -25,12 +25,16 @@ assets = [(str(notices), "licenses"),
           (str(source / "web" / "templates"), "smartclass/web/templates"),
           (str(source / "web" / "static"), "smartclass/web/static")]
 assets += collect_data_files("latex2mathml", includes=["unimathsymbols.txt"])
-jury_profile_path = os.environ.get("SCLS_JURY_PROFILE")
-if jury_profile_path is not None:
-    jury_profile = Path(jury_profile_path)
-    if jury_profile.name != "model.json" or jury_profile.is_symlink() or not jury_profile.is_file():
-        raise SystemExit("SCLS_JURY_PROFILE 必须指向名为 model.json 的常规文件。")
-    assets.append((str(jury_profile.resolve()), "jury"))
+jury_profile = os.environ.get("SCLS_JURY_PROFILE")
+distribution_profile = os.environ.get("SCLS_DISTRIBUTION_PROFILE")
+if jury_profile and distribution_profile:
+    raise SystemExit("一个安装包只能使用一份随包模型配置。")
+profile_path = distribution_profile or jury_profile
+if profile_path:
+    profile = Path(profile_path)
+    if profile.name != "model.json" or profile.is_symlink() or not profile.is_file():
+        raise SystemExit("随包模型配置必须指向名为 model.json 的常规文件。")
+    assets.append((str(profile.resolve()), "distribution" if distribution_profile else "jury"))
 for path in (source / "desktop").rglob("*"):
     if path.is_file() and path.suffix.lower() in {".svg", ".qss", ".png", ".ttf", ".otf", ".txt", ".md"}:
         assets.append((str(path), str(path.relative_to(root / "src").parent)))
@@ -84,5 +88,6 @@ icon = Path(workpath) / "smartclass.ico"
 frames[-1].save(icon, sizes=[frame.size for frame in frames], append_images=frames[:-1])
 
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="SmartClass-Competition-Windows-x64",
+edition = "Distribution" if distribution_profile else "Competition"
+exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name=f"SmartClass-{edition}-Windows-x64",
           debug=False, strip=False, upx=False, console=False, icon=str(icon))
