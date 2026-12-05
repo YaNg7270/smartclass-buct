@@ -74,5 +74,5 @@ icon = Path(workpath) / "smartclass.ico"
 frames[-1].save(icon, sizes=[frame.size for frame in frames], append_images=frames[:-1])
 
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="SmartClass-Windows-x64",
+exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="SmartClass-Competition-Windows-x64",
           debug=False, strip=False, upx=False, console=False, icon=str(icon))

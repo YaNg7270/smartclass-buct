@@ -1,0 +1,120 @@
+QWidget {
+    color: #1e293c;
+    font-family: "Microsoft YaHei UI", "Segoe UI";
+    font-size: 13px;
+}
+QWidget#competition {
+    background: qlineargradient(x1:0, y1:1, x2:1, y2:0,
+        stop:0 #dcf0fb, stop:0.47 #e9edf8, stop:1 #e8e4fa);
+}
+QFrame#panel {
+    background: qlineargradient(x1:0, y1:0, x2:0.8, y2:1,
+        stop:0 rgba(255,255,255,231), stop:1 rgba(250,251,255,182));
+    border: 1px solid #ffffff;
+    border-radius: 17px;
+}
+QLabel#mark { background-color: #1265ee; border-radius: 10px; }
+QLabel#brand { font-size: 21px; font-weight: 700; }
+QLabel#heading { font-size: 18px; font-weight: 700; }
+QLabel#selectedTitle { font-size: 25px; font-weight: 700; }
+QLabel#caption { font-weight: 600; }
+QLabel#quiet, QLabel#time { color: #4d5d73; }
+QLabel#day, QLabel#today {
+    min-height: 41px;
+    color: #384963;
+    font-weight: 600;
+    background-color: rgba(229,235,246,175);
+    border-radius: 5px;
+}
+QLabel#today { color: #104db9; background-color: #dfeaff; }
+QLabel#time { padding-top: 8px; font-size: 12px; }
+QFrame#slot {
+    background-color: rgba(245,248,255,155);
+    border: 1px solid rgba(215,225,239,182);
+    border-radius: 4px;
+}
+QScrollArea#sideScroll, QScrollArea#calendarScroll,
+QScrollArea#sideScroll QWidget, QScrollArea#calendarScroll QWidget {
+    background-color: transparent;
+}
+QScrollArea#sideScroll QFrame#panel, QScrollArea#calendarScroll QFrame#slot {
+    background-clip: border;
+}
+QScrollArea#sideScroll QFrame#panel {
+    background: qlineargradient(x1:0, y1:0, x2:0.8, y2:1,
+        stop:0 rgba(255,255,255,231), stop:1 rgba(250,251,255,182));
+}
+QScrollArea#calendarScroll QFrame#slot { background-color: rgba(245,248,255,155); }
+QScrollArea#calendarScroll QLabel#day { background-color: rgba(229,235,246,175); }
+QScrollArea#calendarScroll QLabel#today { background-color: #dfeaff; }
+QScrollBar:vertical {
+    width: 9px;
+    background: transparent;
+    margin: 2px 0;
+}
+QScrollBar::handle:vertical {
+    background: #bac9e0;
+    border-radius: 4px;
+    min-height: 24px;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+QPushButton, QComboBox {
+    background: #f8faff;
+    border: 1px solid #d4dfed;
+    border-radius: 8px;
+    min-height: 27px;
+    padding: 3px 9px;
+}
+QPushButton:hover, QComboBox:hover { background: #edf3ff; border-color: #b8cbea; }
+QPushButton:focus, QComboBox:focus { border-color: #105fe7; }
+QPushButton:disabled, QComboBox:disabled {
+    color: #687588;
+    background: #ecf0f8;
+    border-color: #e1e7f2;
+}
+QPushButton#primary {
+    color: #ffffff;
+    background: #155ce3;
+    border-color: #155ce3;
+    min-height: 34px;
+    font-size: 15px;
+    font-weight: 650;
+}
+QPushButton#primary:hover { background: #0f4fc8; }
+QPushButton#primary:focus { border: 2px solid #12254c; }
+QPushButton#primary:disabled { color: #687588; background: #e8edf6; border-color: #e1e7f2; }
+QPushButton#flat { text-align: left; background: #f1f5fc; }
+QPushButton#flat:hover { background: #e8f0ff; }
+QPushButton#flat:disabled { color: #687588; background: #f0f3f8; }
+QPushButton#weekButton { font-size: 22px; padding: 0 7px; min-width: 17px; }
+QCheckBox { padding: 3px 0; spacing: 8px; }
+QCheckBox:focus { outline: 1px solid #1461e2; }
+QCheckBox:disabled { color: #687588; }
+QScrollArea#calendarScroll QPushButton#course {
+    text-align: left;
+    padding: 2px 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #233552;
+    background-color: #deebff;
+    border-color: #d0e2fc;
+}
+QScrollArea#calendarScroll QPushButton#course[tone="1"] {
+    color: #21423c;
+    background-color: #e0f2e9;
+    border-color: #d1e8df;
+}
+QScrollArea#calendarScroll QPushButton#course[tone="2"] {
+    color: #3a3164;
+    background-color: #ece7fa;
+    border-color: #e1d9f5;
+}
+QScrollArea#calendarScroll QPushButton#course:hover { border-color: #5c87e5; }
+QScrollArea#calendarScroll QPushButton#course:checked {
+    color: #12356c;
+    background-color: #c6d9ff;
+    border: 2px solid #155ce3;
+}
+QScrollArea#calendarScroll QPushButton#course:focus { border: 2px solid #173e84; }
+QTextBrowser { padding: 12px; background-color: #f8faff; border: 1px solid #d4dfed; }

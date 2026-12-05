@@ -1,6 +1,6 @@
 # smartclass-buct（`scls`）
 
-`main` 开发北京化工大学课堂录播的无头命令行工具。按课程和日期抓取录播后，用百炼 Qwen 转写语音、识别课件、整理作业要求和课堂笔记，也可生成 Obsidian 复习资料。Windows Portable 桌面版已暂停开发，保存在分支 `portable/frozen-2026-11-13`。
+课堂手记整理北京化工大学的课堂录播，提供文字转写、课件识别、作业要求与课堂笔记。仓库的 `main` 维护命令行工具，`codex/competition` 提供单页比赛版。
 
 > 仅用于处理本人在校平台上有权限访问的课程录播，供个人复习使用。
 > 工具不会代填账号密码/验证码，登录一律由本人手工完成。
@@ -50,19 +50,19 @@ smartclass-buct/
 └── README.md
 ```
 
-## Windows Portable 桌面版（暂停开发）
+## Windows 比赛版
 
-1. 从分发者处取得 `SmartClass-Windows-x64.exe` 和自己的学习配置 JSON，把 EXE 放在有写入权限的文件夹，双击打开。若使用同学提供的局域网服务，先连接约定的 Wi-Fi。
-2. 在工作台点击「导入配置」，选中收到的 JSON，等到出现「配置已导入」。使用自己的模型服务时，也可在「学习配置」里手动填写三种接口。
-3. 点击「登录校园平台」，在任务中心启动登录，在打开的校园页面手工验证。回到工作台点击「选择课程」，填写课程名和日期，点击「下载并整理课程」。完成后在「课程资料」里阅读。
+1. 双击 `SmartClass-Competition-Windows-x64.exe`，点击「体验示例」。
+2. 从周课表选择一节课，点击「开始处理」。
+3. 从左侧打开笔记、作业或资料文件夹。示例会在本地编码短片，转写、课件文字和笔记使用带标记的预置内容。
 
-已在 Windows 11 x64 上运行原生桌面程序。EXE 内含 Python、Qt、Chromium、FFmpeg 和 FFprobe，首次启动会解包到临时目录。课程和个人配置分别保存在 EXE 旁的 `data/` 与 `smartclass.toml`。Windows 10、Windows ARM 和其他同学的设备仍须实际验证。macOS、Linux 需要各自的构建产物。
+使用真实录播时，点击「校园登录」并在官方页面手动验证。通过「高级设置 → 模型配置与导入」配置有权限使用的服务。课表按周展示当前可用录播。资料和配置位于 `%LOCALAPPDATA%\SmartClass-Competition`。
 
-要在 `main` 从源码启动旧桌面或运行包含桌面界面的全量测试，先执行 `python -m pip install -e ".[desktop]"` 安装 Qt。桌面入口为 `scls desktop`。
+在本分支安装 `python -m pip install -e ".[desktop]"` 后，可用 `python -m smartclass.desktop.competition` 从源码打开比赛版。原桌面入口为 `scls desktop`；历史便携版保存在 `portable/frozen-2026-11-13` 分支。
 
 ## 打包
 
-要重建冻结的 Windows x64 携带版，请在 `portable/frozen-2026-11-13` 分支按[携带版构建说明](portable/README.md)操作。生成的单文件位于 `dist/SmartClass-Windows-x64.exe`。
+按[比赛版构建说明](portable/README.md)生成 Windows x64 单文件 `dist/SmartClass-Competition-Windows-x64.exe`。评委下载后可直接双击，依赖随包提供。
 
 下列命令用于生成 Python wheel 和源码包。
 

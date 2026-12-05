@@ -1,6 +1,7 @@
 """区分开发安装目录、单文件的解包资源和用户可携带的数据目录。"""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -21,8 +22,15 @@ def bundled_file(*parts: str) -> Path | None:
     return Path(sys._MEIPASS, *parts)
 
 
+def portable_user_root() -> Path | None:
+    if portable_root() is None:
+        return None
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    return local / "SmartClass-Competition"
+
+
 def apply_portable_defaults(cfg: Config) -> None:
-    root = portable_root()
+    root = portable_user_root()
     if root is not None:
         cfg.paths.runs_root = str(root / "data")
         cfg.site.profile_dir = str(root / "data" / "_profile")

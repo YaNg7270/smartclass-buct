@@ -263,3 +263,116 @@ def test_daily_marks_only_a_confirmed_login_failure(tmp_path, monkeypatch):
     assert cli.main(["daily"]) == 2
     assert state.login_needed(cfg)
     notice.assert_called_once()
+
+
+def _desktop_campus(tmp_path, monkeypatch) -> None:
+    cfg = Config()
+    cfg.paths.runs_root = str(tmp_path / "课程资料")
+    monkeypatch.setattr(cli, "load_config", lambda path: cfg)
+    monkeypatch.setattr(cli, "browser_session", lambda cfg, headed: nullcontext((object(), object())))
+    monkeypatch.setattr(cli, "ensure_logged_in", lambda page, cfg, **options: page)
+
+
+def test_desktop_run_processes_only_the_selected_lecture(tmp_path, monkeypatch, capsys):
+    """同课名同日可有两节整课，必须处理所点整课的全部小节。"""
+    _desktop_campus(tmp_path, monkeypatch)
+    date = "2026-11-18"
+    course = "模拟课程"
+    sessions = [
+        Session("morning", date=date, course=course, start="08:00", end="08:45"),
+        Session("afternoon-b", date=date, course=course, start="14:00", end="14:45"),
+        Session("afternoon-a", date=date, course=course, start="14:55", end="15:40"),
+    ]
+    discover = Mock(side_effect=[sessions, sessions[::-1], sessions, sessions])
+    monkeypatch.setattr(cli, "discover", discover)
+
+    def prepare(cfg, args, ctx, page, lecture, folder, course_name):
+        videos = {}
+        for session in lecture.parts:
+            video = folder.part(session.slot).ensure().videos / "sample.mp4"
+            video.write_bytes(b"synthetic fixture")
+            videos[session.slot] = video
+        return videos
+
+    prepare_lecture = Mock(side_effect=prepare)
+    monkeypatch.setattr(cli, "_prepare_lecture", prepare_lecture)
+    monkeypatch.setattr(cli.audio_mod, "extract_audio", lambda cfg, video, mp3, bitrate: mp3)
+    monkeypatch.setattr(cli.asr_mod, "transcribe", lambda cfg, folder, *a, **kw:
+                        folder.full_transcript.write_text("[00:10] 测试转写", encoding="utf-8"))
+    monkeypatch.setattr(cli.vision_mod, "scan", lambda cfg, folder, *a, **kw:
+                        folder.slides_path.write_text("测试课件", encoding="utf-8"))
+    monkeypatch.setattr(cli.digest_mod, "build_notes", lambda cfg, folder, *a, **kw:
+                        folder.notes_path.write_text("测试笔记", encoding="utf-8"))
+    monkeypatch.setattr(cli.digest_mod, "build_homework", lambda cfg, folder, *a, **kw:
+                        folder.homework_path.write_text("测试作业", encoding="utf-8"))
+
+    listing = tmp_path / "本周.json"
+    assert cli.main(["list", "--from", "2026-11-16", "--to", "2026-11-22",
+                     "--desktop-result", str(listing)]) == 0
+    lectures = json.loads(listing.read_text(encoding="utf-8"))["lectures"]
+    assert len(lectures) == 2
+    assert lectures[0]["id"] != lectures[1]["id"]
+    assert lectures[1] == {"id": lectures[1]["id"], "course": course, "date": date,
+                           "start": "14:00", "end": "15:40"}
+    assert not capsys.readouterr().out
+
+    run_result = tmp_path / "成果.json"
+    run = ["run", "--date", date, "--keep-video", "original", "--desktop-result", str(run_result)]
+    try:
+        assert cli.main(run + ["--lecture-id", lectures[1]["id"]]) == 0
+        payload = json.loads(run_result.read_text(encoding="utf-8"))
+        assert Path(payload["directory"]) == tmp_path / "课程资料" / course / date
+        assert Path(payload["notes"]).read_text(encoding="utf-8") == "测试笔记"
+        assert Path(payload["homework"]).read_text(encoding="utf-8") == "测试作业"
+        stages = [line for line in capsys.readouterr().out.splitlines() if line.startswith("SCLS_STAGE: ")]
+        assert stages == [f"SCLS_STAGE: {name}" for name in (
+            "查找录播", "下载录播", "转写与课件识别", "生成笔记与作业", "整理文件")]
+        prepare_lecture.assert_called_once()
+        assert [part.new_id for part in prepare_lecture.call_args.args[4].parts] == [
+            "afternoon-b", "afternoon-a"]
+        run_result.unlink()
+
+        assert cli.main(run + ["--lecture-id", "课表已变更"]) == 1
+        assert not run_result.exists()
+        prepare_lecture.assert_called_once()
+        assert "刷新课表" in capsys.readouterr().err
+
+        assert cli.main(run + ["--lecture-id", lectures[0]["id"], "--no-slides", "--no-digest"]) == 0
+        assert json.loads(run_result.read_text(encoding="utf-8")) == {
+            "directory": payload["directory"], "notes": None, "homework": None,
+        }
+        stages = [line for line in capsys.readouterr().out.splitlines() if line.startswith("SCLS_STAGE: ")]
+        assert stages == [f"SCLS_STAGE: {name}" for name in (
+            "查找录播", "下载录播", "转写课堂音频", "整理文件")]
+    finally:
+        cli.scheduler.shutdown()
+
+
+def test_desktop_empty_week_is_a_successful_listing(tmp_path, monkeypatch):
+    _desktop_campus(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "discover", lambda cfg, page, **kw: [])
+    output = tmp_path / "空课表.json"
+    output.write_text("此前结果", encoding="utf-8")
+    assert cli.main(["list", "--desktop-result", str(output)]) == 0
+    assert json.loads(output.read_text(encoding="utf-8")) == {"lectures": []}
+    assert set(tmp_path.iterdir()) == {output}
+    assert cli.main(["list"]) == 1
+
+
+def test_desktop_login_required_has_a_distinct_exit_status(tmp_path, monkeypatch):
+    _desktop_campus(tmp_path, monkeypatch)
+    ensure = Mock(side_effect=[browser.LoginRequired("校园平台要求验证"),
+                              RuntimeError("访问登录页时网络中断"),
+                              browser.LoginRequired("校园平台要求验证"),
+                              browser.LoginRequired("校园平台要求验证")])
+    monkeypatch.setattr(cli, "ensure_logged_in", ensure)
+    output = tmp_path / "result.json"
+    args = ["--desktop-result", str(output)]
+    try:
+        assert cli.main(["list", *args]) == 2
+        assert cli.main(["list", *args]) == 1
+        assert cli.main(["run", "--date", "2026-11-18", "--lecture-id", "previous", *args]) == 2
+        assert cli.main(["list"]) == 1
+        assert not output.exists()
+    finally:
+        cli.scheduler.shutdown()

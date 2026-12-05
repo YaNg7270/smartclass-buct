@@ -8,7 +8,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from smartclass.runtime import bundled_file, portable_root
+from smartclass.runtime import bundled_file, portable_root, portable_user_root
 
 
 def _connect_output(root: Path) -> None:
@@ -35,12 +35,12 @@ def _use_replacement_libraries(root: Path) -> None:
 def launch() -> int:
     root = portable_root()
     try:
-        _connect_output(root)
+        _connect_output(portable_user_root())
         if not sys.argv[1:] or sys.argv[1] == "desktop":
             _use_replacement_libraries(root)
         if not sys.argv[1:]:
-            from smartclass.desktop.app import run_desktop
-            return run_desktop()
+            from smartclass.desktop.competition import run_competition
+            return run_competition()
         from smartclass.cli import main
         return main()
     except Exception as exc:
@@ -48,7 +48,8 @@ def launch() -> int:
             traceback.print_exc()
         if not sys.argv[1:]:
             ctypes.windll.user32.MessageBoxW(
-                None, f"启动失败。请将程序放在可写目录。\n\n{exc}", "SmartClass", 0x10)
+                None, f"课堂手记启动失败。请确认当前账户有权限写入本地应用数据目录。\n\n{exc}",
+                "课堂手记", 0x10)
         return 1
 
 

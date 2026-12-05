@@ -178,3 +178,79 @@ def test_task_form_background_stays_opaque_when_navigating(tmp_path, monkeypatch
         window.close()
         window.deleteLater()
         app.processEvents()
+
+
+def test_competition_desktop_selects_exact_course_and_displays_results(tmp_path, monkeypatch):
+    import json
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from smartclass.desktop.competition import CompetitionWindow, CourseButton
+
+    app = QApplication.instance() or QApplication([])
+    cfg = Config()
+    cfg.paths.runs_root = str(tmp_path)
+    for section in (cfg.asr, cfg.vision, cfg.digest):
+        section.gateway_url = "http://127.0.0.1:9/v1"
+        section.model = "synthetic-model"
+    calls = []
+
+    def launch(verb, args):
+        calls.append((verb, args))
+        return {"ok": True}
+
+    state = {"running": False, "exit_code": 0, "log_file": "", "log_tail": []}
+    window = CompetitionWindow(cfg)
+    window.jobs = SimpleNamespace(start=launch, status=lambda: state)
+    try:
+        window.show()
+        window.demo.click()
+        app.processEvents()
+        assert len([card for card in window.findChildren(CourseButton) if card.isVisible()]) == 3
+        initial_week = window.week
+        window.next.click()
+        assert window.week == initial_week + timedelta(days=7)
+        window.current.click()
+
+        window.campus.click()
+        assert calls[-1] == ("login", [])
+        window._poll()
+        verb, args = calls[-1]
+        assert verb == "list" and args[:4] == [
+            "--from", initial_week.isoformat(), "--to", (initial_week + timedelta(days=6)).isoformat()]
+        day = initial_week.isoformat()
+        early = {"id": "first", "course": "同名课程", "date": day, "start": "08:00", "end": "09:35"}
+        late = {**early, "id": "second", "start": "14:00", "end": "15:35"}
+        list_result = Path(args[-1])
+        list_result.write_text(json.dumps({"lectures": [early, late]}), encoding="utf-8")
+        window._poll()
+        assert not list_result.exists()
+        app.processEvents()
+        cards = [card for card in window.findChildren(CourseButton) if card.isVisible()]
+        next(card for card in cards if card.lecture == late).click()
+        window.start.click()
+        verb, args = calls[-1]
+        assert verb == "run" and args[:4] == ["--date", day, "--lecture-id", "second"]
+        assert window.stop.isEnabled() and not window.start.isEnabled()
+        state.update(running=True, log_tail=["SCLS_STAGE: 下载录播"])
+        window._poll()
+        assert "下载录播" in window.detail.text()
+
+        result = {"directory": str(tmp_path), "notes": str(tmp_path / "notes.md"), "homework": None}
+        Path(args[-1]).write_text(json.dumps(result), encoding="utf-8")
+        state.update(running=False)
+        window._poll()
+        assert window.result == result and window.notes.isVisible() and window.homework.isHidden()
+
+        window.campus.click()
+        state.update(exit_code=2)
+        window._poll()
+        assert window.campus.text() == "重新登录" and not window.start.isEnabled()
+        assert window.notes.isVisible()
+    finally:
+        window.process = ""
+        window.close()
+        window.deleteLater()
+        app.processEvents()

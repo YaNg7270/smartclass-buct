@@ -11,7 +11,7 @@ from smartclass.config import load_config  # noqa: E402
 from smartclass import schedule  # noqa: E402
 
 
-def test_moved_executable_owns_config_data_and_children(tmp_path, monkeypatch):
+def test_moved_competition_executable_uses_account_data_and_bundled_children(tmp_path, monkeypatch):
     root = tmp_path / "移动 目录"
     root.mkdir()
     exe = root / "改过名字.exe"
@@ -19,17 +19,19 @@ def test_moved_executable_owns_config_data_and_children(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(unpacked), raising=False)
     monkeypatch.setattr(sys, "executable", str(exe))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "用户应用数据"))
     monkeypatch.delenv("SCLS_CONFIG", raising=False)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "smartclass.toml").write_text("[wrong", encoding="utf-8")
     cfg = load_config()
-    assert cfg.config_path == str(root / "smartclass.toml")
-    assert cfg.paths.runs_root == str(root / "data")
-    assert cfg.site.profile_dir == str(root / "data" / "_profile")
+    data_root = tmp_path / "用户应用数据" / "SmartClass-Competition"
+    assert cfg.config_path == str(data_root / "smartclass.toml")
+    assert cfg.paths.runs_root == str(data_root / "data")
+    assert cfg.site.profile_dir == str(data_root / "data" / "_profile")
     assert Path(cfg.paths.ffprobe) == unpacked / "media" / "ffprobe.exe"
     assert runtime.bundled_file("chromium", "chrome.exe") == unpacked / "chromium" / "chrome.exe"
     assert runtime.cli_command("review", [], cfg) == [
-        str(exe), "review", "--config", str(root / "smartclass.toml")]
+        str(exe), "review", "--config", str(data_root / "smartclass.toml")]
 
 
 def test_frozen_schedule_uses_durable_exe_and_config(tmp_path, monkeypatch):

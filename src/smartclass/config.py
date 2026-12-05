@@ -171,7 +171,7 @@ def _apply(section, data) -> None:
 
 def load_config(path: str | None = None) -> Config:
     """按 内置默认 < 配置文件 的顺序合并配置。"""
-    from .runtime import apply_portable_defaults, portable_root
+    from .runtime import apply_portable_defaults, portable_user_root
 
     cfg = Config()
     apply_portable_defaults(cfg)
@@ -181,7 +181,7 @@ def load_config(path: str | None = None) -> Config:
         candidates.append(Path(path))
     elif os.environ.get(CONFIG_ENV):
         candidates.append(Path(os.environ[CONFIG_ENV]))
-    elif (root := portable_root()) is not None:
+    elif (root := portable_user_root()) is not None:
         candidates.append(root / "smartclass.toml")
     else:
         candidates.extend([Path.cwd() / "smartclass.toml", *DEFAULT_CONFIG_PATHS[1:]])

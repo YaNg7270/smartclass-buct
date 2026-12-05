@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -98,6 +100,37 @@ def _print_lectures(lectures: list[Lecture]) -> None:
             print(f"         NewID={p.new_id}")
 
 
+def _lecture_id(lecture: Lecture) -> str:
+    ids = sorted(part.new_id for part in lecture.parts)
+    return hashlib.sha256(json.dumps(ids).encode("utf-8")).hexdigest()
+
+
+def _desktop_result_path(args) -> Path | None:
+    path = getattr(args, "desktop_result", None)
+    if path is not None and not path.is_absolute():
+        raise RuntimeError("桌面结果文件必须使用绝对路径。")
+    return path
+
+
+def _write_desktop_result(path: Path, payload: dict) -> None:
+    # 和目标处于同一目录，关闭文件后再替换，避免 Windows 读到半份结果。
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         delete=False) as stream:
+            temp = Path(stream.name)
+            json.dump(payload, stream, ensure_ascii=False)
+        temp.replace(path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def _desktop_stage(args, stage: str) -> None:
+    if getattr(args, "desktop_result", None) is not None:
+        print(f"SCLS_STAGE: {stage}", flush=True)
+
+
 # --------------------------------------------------------------------------- #
 # login / list
 # --------------------------------------------------------------------------- #
@@ -111,6 +144,7 @@ def cmd_login(args) -> int:
 
 
 def cmd_list(args) -> int:
+    desktop_result = _desktop_result_path(args)
     cfg = load_config(args.config)
     date_from, date_to = _resolve_range(args)
     with browser_session(cfg, headed=args.headed) as (_, page):
@@ -120,6 +154,15 @@ def cmd_list(args) -> int:
     sessions = filter_sessions(sessions, time_from=args.time_from, time_to=args.time_to,
                                weekdays=_weekdays(args))
     lectures = group_sessions(sessions, _gap(args, cfg))
+    if desktop_result is not None:
+        _write_desktop_result(desktop_result, {
+            "lectures": [
+                {"id": _lecture_id(lecture), "course": _lecture_course(lecture),
+                 "date": lecture.date, "start": lecture.start, "end": lecture.end}
+                for lecture in lectures
+            ],
+        })
+        return 0
     if not lectures:
         print(f"{date_from}~{date_to} 没找到课时（课程过滤：{args.course or '无'}）")
         return 1
@@ -213,24 +256,36 @@ def _iter_lectures(cfg: Config, args, date_from: str, date_to: str):
     生成器写法是为了让 `_run_pipeline` 能在下载第 N+1 节的同时处理第 N 节。
     Playwright 全程留在主线程；处理线程只碰文件 / requests / ffmpeg。
     """
+    _desktop_stage(args, "查找录播")
     with browser_session(cfg, headed=args.headed) as (ctx, page):
         page = ensure_logged_in(page, cfg, headed=args.headed, interactive=args.headed)
         sessions = discover(cfg, page, course=args.course,
                             date_from=date_from, date_to=date_to)
         sessions = filter_sessions(sessions, time_from=args.time_from, time_to=args.time_to,
                                    weekdays=_weekdays(args))
-        if not sessions:
+        lectures = group_sessions(sessions, _gap(args, cfg))
+        lecture_id = getattr(args, "lecture_id", None)
+        if lecture_id:
+            lectures = [lecture for lecture in lectures if _lecture_id(lecture) == lecture_id]
+            if len(lectures) != 1:
+                raise RuntimeError("找不到唯一匹配的整课，请刷新课表后重新选择。")
+        elif not sessions:
             print(f"{date_from}~{date_to} 没有课时。")
             return
 
-        lectures = group_sessions(sessions, _gap(args, cfg))
         print(f"\n{date_from}~{date_to} 命中 {len(sessions)} 个小节 → {len(lectures)} 节整课\n")
 
         for lec in lectures:
             course = _course_name(args, lec)
             print(f"\n  【{lec.label}】 {course}   {lec.date}")
             lec_dir = lecture_dir_for(cfg, course, lec.date, lec.span, args.out).ensure()
+            _desktop_stage(args, "下载录播")
             videos = _prepare_lecture(cfg, args, ctx, page, lec, lec_dir, course)
+            if getattr(args, "desktop_result", None) is not None:
+                missing = [part.slot for part in lec.sorted_parts()
+                           if part.slot not in videos or not videos[part.slot].is_file()]
+                if missing:
+                    raise RuntimeError(f"选定机位没有完整录播，缺少小节：{'、'.join(missing)}。")
             lm = lec_dir.load_meta()
             lm.update({
                 "course": course, "date": lec.date,
@@ -267,6 +322,7 @@ def _process_lecture(cfg: Config, lec: Lecture, lec_dir: LectureDir,
         compress_pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="compress")
 
     try:
+        _desktop_stage(args, "转写课堂音频" if getattr(args, "no_slides", False) else "转写与课件识别")
         for p in lec.sorted_parts():
             video = videos.get(p.slot)
             if not video or not video.is_file():
@@ -334,6 +390,7 @@ def _process_lecture(cfg: Config, lec: Lecture, lec_dir: LectureDir,
 
         unit = getattr(args, "unit", "lecture")
         if not getattr(args, "no_digest", False):
+            _desktop_stage(args, "生成笔记与作业")
             if unit in ("lecture", "both"):
                 # 作业要求与课堂笔记互不依赖，两条请求并行
                 scheduler.parallel_map(
@@ -353,6 +410,7 @@ def _process_lecture(cfg: Config, lec: Lecture, lec_dir: LectureDir,
                              if ref.run.slides_path.is_file() else "")
                         digest_mod.build_homework(cfg, ref.run, t, s, force=args.force)
                         digest_mod.build_notes(cfg, ref.run, t, s, force=args.force)
+        _desktop_stage(args, "整理文件")
     finally:
         if compress_pool is not None:
             for fut in compress_futs:
@@ -396,8 +454,10 @@ def _run_pipeline(cfg: Config, args, date_from: str, date_to: str) -> int:
         print("\n全部完成。")
         return 0
 
+    desktop_result = getattr(args, "desktop_result", None)
     gen = _iter_lectures(cfg, args, date_from, date_to)
     count = 0
+    completed = None
     try:
         if getattr(args, "dry_run", False):
             for _ in gen:
@@ -411,20 +471,29 @@ def _run_pipeline(cfg: Config, args, date_from: str, date_to: str) -> int:
                 futs = []
                 for job in gen:
                     count += 1
+                    completed = job[1]
                     futs.append(pool.submit(_process_lecture, cfg, *job, args))
                     for f in [f for f in futs if f.done()]:
                         f.result()   # 先完成的先报错，不把异常压到最后
                 for f in futs:
                     f.result()
         else:
-            for job in gen:
+            for lec, lec_dir, videos in gen:
                 count += 1
-                _process_lecture(cfg, *job, args)
+                _process_lecture(cfg, lec, lec_dir, videos, args)
+                completed = lec_dir
     finally:
         gen.close()
 
     if count == 0:
         return 1
+    if desktop_result is not None and completed is not None:
+        notes, homework = completed.notes_path, completed.homework_path
+        _write_desktop_result(desktop_result, {
+            "directory": str(completed.root.resolve()),
+            "notes": str(notes.resolve()) if notes.is_file() else None,
+            "homework": str(homework.resolve()) if homework.is_file() else None,
+        })
     print("\n全部完成。")
     return 0
 
@@ -497,6 +566,9 @@ def _jobs_from_local_dir(cfg: Config, root: str) -> list[tuple[Lecture, LectureD
 # run / daily
 # --------------------------------------------------------------------------- #
 def cmd_run(args) -> int:
+    if _desktop_result_path(args) is not None:
+        if not args.date or not args.lecture_id or args.dry_run:
+            raise RuntimeError("桌面任务需要指定日期和整课，并完成实际处理。")
     cfg = load_config(args.config)
     if getattr(args, "jobs", 0):
         cfg.concurrency.gateway = int(args.jobs)
@@ -774,11 +846,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("list", help="列出课时（按整课分组）")
     _add_filters(sp)
+    sp.add_argument("--desktop-result", type=Path, help=argparse.SUPPRESS)
     sp.add_argument("--headed", action="store_true", help="有头运行（登录失效时可现场登录）")
     sp.set_defaults(func=cmd_list)
 
     sp = sub.add_parser("run", help="抓取+处理（默认按整课打包）")
     _add_filters(sp)
+    sp.add_argument("--desktop-result", type=Path, help=argparse.SUPPRESS)
+    sp.add_argument("--lecture-id", help=argparse.SUPPRESS)
     sp.add_argument("--unit", choices=UNIT_CHOICES, default="lecture",
                     help="切片粒度：lecture=整课一份（默认），session=每小节各一份，both=都要")
     sp.add_argument("--tracks", default="vga", help="机位：vga,video1（默认 vga=课件）")
@@ -918,6 +993,9 @@ def main(argv=None) -> int:
 
     try:
         return args.func(args)
+    except LoginRequired as exc:
+        print(f"\n错误：{exc}", file=sys.stderr)
+        return 2 if getattr(args, "desktop_result", None) is not None else 1
     except Busy as exc:
         print(f"\n{exc}", file=sys.stderr)
         return 3
