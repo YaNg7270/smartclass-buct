@@ -219,6 +219,79 @@ def test_headed_list_continues_in_authenticated_popup_after_original_closes(monk
     check.close.assert_called_once_with()
 
 
+def test_competition_login_opens_campus_login_then_verifies_manual_completion(monkeypatch):
+    """首页探测到游客后，竞赛按钮直接打开登录页，也接受用户在新标签完成认证。"""
+    cfg = Config()
+    base_url = cfg.site.base_url
+    page = _home("guest")
+    page.url = base_url + "/Default.aspx"
+    page.evaluate.return_value = "guest"
+    old = _home()
+    popup = _home()
+    popup.url = base_url + "/Default.aspx"
+    popup.evaluate.return_value = "member"
+    popup.is_closed.return_value = False
+    verification = _home("member")
+    verification.url = popup.url
+    ctx = page.context
+    ctx.pages = [page, old]
+    ctx.new_page.return_value = verification
+
+    def visit(url, wait_until):
+        page.url = url
+        return Mock(status=200)
+
+    def finish_login(event, timeout):
+        assert page.url == "https://buct.smartclass.cn/Login.aspx"
+        page.bring_to_front.assert_called_once_with()
+        page.is_closed.return_value = True
+        ctx.pages = [old, popup]
+        raise browser.PlaywrightTimeout("用户刚刚完成操作")
+
+    page.goto.side_effect = visit
+    ctx.wait_for_event.side_effect = finish_login
+    clear_login_needed = Mock()
+    monkeypatch.setattr(cli, "load_config", lambda path: cfg)
+    monkeypatch.setattr(cli, "browser_session", lambda cfg, headed: nullcontext((ctx, page)))
+    monkeypatch.setattr(cli, "clear_login_needed", clear_login_needed)
+
+    assert cli.main(["login", "--competition-login"]) == 0
+    assert [call.args[0] for call in page.goto.call_args_list] == [
+        base_url + "/Default.aspx", base_url + "/Login.aspx",
+    ]
+    old.evaluate.assert_not_called()
+    verification.goto.assert_called_once_with(base_url + "/Default.aspx",
+                                               wait_until="domcontentloaded")
+    verification.close.assert_called_once_with()
+    clear_login_needed.assert_called_once_with(cfg)
+
+
+def test_competition_login_keeps_authenticated_profile():
+    cfg = Config()
+    cfg.site.base_url = SITE
+    page = _home("member")
+    page.context.pages = [page]
+
+    assert browser.ensure_logged_in(page, cfg, headed=True, open_login_page=True) is page
+    page.goto.assert_called_once_with(SITE + "/Default.aspx", wait_until="domcontentloaded")
+    page.context.wait_for_event.assert_not_called()
+
+
+def test_competition_login_reports_login_page_network_error():
+    cfg = Config()
+    cfg.site.base_url = SITE
+    page = _home("guest")
+    page.goto.side_effect = [Mock(status=200), Mock(status=503)]
+    page.context.pages = [page]
+
+    with pytest.raises(RuntimeError, match="校园登录页访问失败.*503") as caught:
+        browser.ensure_logged_in(page, cfg, headed=True, open_login_page=True)
+
+    assert not isinstance(caught.value, browser.LoginRequired)
+    page.goto.assert_called_with(SITE + "/Login.aspx", wait_until="domcontentloaded")
+    page.context.wait_for_event.assert_not_called()
+
+
 def test_closing_login_window_exits_with_actionable_message():
     cfg = Config()
     cfg.site.base_url = SITE
@@ -231,6 +304,7 @@ def test_closing_login_window_exits_with_actionable_message():
     with pytest.raises(RuntimeError, match="登录窗口已关闭.*scls login") as caught:
         browser.ensure_logged_in(page, cfg, headed=True)
     assert not isinstance(caught.value, browser.LoginRequired)
+    page.goto.assert_called_once_with(SITE + "/Default.aspx", wait_until="domcontentloaded")
     ctx.new_page.assert_not_called()
     page.wait_for_timeout.assert_not_called()
 

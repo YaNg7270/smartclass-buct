@@ -137,7 +137,8 @@ def _desktop_stage(args, stage: str) -> None:
 def cmd_login(args) -> int:
     cfg = load_config(args.config)
     with browser_session(cfg, headed=True) as (_, page):
-        ensure_logged_in(page, cfg, headed=True, interactive=True)
+        ensure_logged_in(page, cfg, headed=True, interactive=True,
+                         open_login_page=getattr(args, "competition_login", False))
     clear_login_needed(cfg)
     print("登录状态已保存在本机，后续命令会复用学校仍认可的会话。")
     return 0
@@ -842,6 +843,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sp = sub.add_parser("login", help="有头打开浏览器，登录后保存 profile")
+    sp.add_argument("--competition-login", action="store_true", help=argparse.SUPPRESS)
     sp.set_defaults(func=cmd_login)
 
     sp = sub.add_parser("list", help="列出课时（按整课分组）")

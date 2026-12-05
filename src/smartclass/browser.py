@@ -15,6 +15,8 @@ from .config import Config
 from .runtime import bundled_file
 from .state import Busy
 
+LOGIN_PATH = "/Login.aspx"
+
 # 首页由服务端提供 userInfo，游客的 UserID 为 0；元素缺失或初始 CSS 均不能证明登录。
 _ACCOUNT_READY = """() => {
     const id = window.userInfo?.[0]?.UserID;
@@ -159,7 +161,7 @@ def is_logged_in(page, cfg: Config) -> bool:
                 and page.locator('input[type="password"]:visible').count()):
             return False
         raise RuntimeError("校园首页跳转到未识别的站点，请检查网络后重试。")
-    if u.path.lower() == "/login.aspx":
+    if u.path.lower() == LOGIN_PATH.lower():
         return False
     try:
         account = page.wait_for_function(_ACCOUNT_READY, timeout=20000)
@@ -181,7 +183,8 @@ def _confirmed_login_page(page: Page, member_tab: Page, cfg: Config) -> Page | N
             check.close()
 
 
-def ensure_logged_in(page: Page, cfg: Config, headed: bool, interactive: bool = True) -> Page:
+def ensure_logged_in(page: Page, cfg: Config, headed: bool, interactive: bool = True,
+                     *, open_login_page: bool = False) -> Page:
     """确认登录并返回可继续操作的标签页；统一认证有时会关闭最初的页面。"""
     ctx = page.context
     previous_tabs = set(ctx.pages) - {page} if headed and interactive else set()
@@ -195,9 +198,20 @@ def ensure_logged_in(page: Page, cfg: Config, headed: bool, interactive: bool = 
     if not interactive or not headed:
         raise LoginRequired("校园平台要求验证，请运行 `scls login` 手工登录一次。")
 
-    _log("请在校园页面手工登录。等待期间不会刷新页面。")
     closed_message = "登录窗口已关闭。请重新运行 `scls login` 完成手工登录。"
     site = _origin(cfg.site.base_url)
+    if open_login_page:
+        page.bring_to_front()
+        already_open = (_origin(page.url) == site
+                        and urlsplit(page.url).path.lower() == LOGIN_PATH.lower())
+        if not already_open:
+            login_url = urljoin(cfg.site.base_url, LOGIN_PATH)
+            response = page.goto(login_url, wait_until="domcontentloaded")
+            if not response or response.status >= 400:
+                status = response.status if response else "无响应"
+                raise RuntimeError(f"校园登录页访问失败（HTTP {status}）。")
+
+    _log("请在校园页面手工登录。等待期间不会刷新页面。")
     deadline = time.monotonic() + cfg.site.login_timeout
     while time.monotonic() < deadline:
         tabs = [tab for tab in ctx.pages if tab not in previous_tabs]

@@ -69,6 +69,56 @@ def test_native_form_rejects_invalid_or_unsafe_values(tmp_path):
     assert build_args({"verb": "resume"}, cfg) == ("resume", [])
 
 
+def test_jury_start_does_not_open_model_settings_and_rechecks_expiry(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.delenv("SCLS_GATEWAY_URL", raising=False)
+    monkeypatch.delenv("SCLS_GATEWAY_KEY", raising=False)
+    from PySide6.QtWidgets import QApplication
+    from smartclass import jury
+    from smartclass.config import load_config
+    from smartclass.desktop.competition import CompetitionWindow
+
+    profile = tmp_path / "model.json"
+    monkeypatch.setattr(jury, "bundled_file", lambda *parts: profile)
+
+    def write_profile(days):
+        expires = datetime.now(timezone.utc) + timedelta(days=days)
+        profile.write_text(json.dumps({
+            "url": "https://dashscope.aliyuncs.com/api/v1",
+            "key": "mock-jury-test",
+            "expires": expires.isoformat(),
+        }), encoding="utf-8")
+
+    write_profile(1)
+    file = tmp_path / "smartclass.toml"
+    file.write_text(f'[paths]\nruns_root = "{tmp_path.as_posix()}"\n', encoding="utf-8")
+    app = QApplication.instance() or QApplication([])
+    window = CompetitionWindow(load_config(str(file)))
+    calls = []
+    monkeypatch.setattr(window, "_launch", lambda verb, args, message: calls.append((verb, args)))
+
+    def unexpected_popup():
+        raise AssertionError("不应自动弹出模型配置窗口")
+
+    monkeypatch.setattr(window, "_open_preferences", unexpected_popup)
+    try:
+        window.mode = "campus"
+        window._select({"id": "fixture", "course": "合成课程", "date": window.week.isoformat(),
+                        "start": "08:00", "end": "09:35"})
+        window._start()
+        assert calls[0][0] == "run" and calls[0][1][2:4] == ["--lecture-id", "fixture"]
+        write_profile(-1)
+        window._start()
+        assert len(calls) == 1 and "已到期" in window.detail.text()
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
 def test_native_task_panel_uses_controls_for_login_review_and_cancel(tmp_path, monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QMessageBox
@@ -215,11 +265,12 @@ def test_competition_desktop_selects_exact_course_and_displays_results(tmp_path,
         window.current.click()
 
         window.campus.click()
-        assert calls[-1] == ("login", [])
+        assert calls[-1] == ("login", ["--competition-login"])
         window._poll()
         verb, args = calls[-1]
         assert verb == "list" and args[:4] == [
-            "--from", initial_week.isoformat(), "--to", (initial_week + timedelta(days=6)).isoformat()]
+            "--from", (initial_week - timedelta(days=7)).isoformat(),
+            "--to", (initial_week + timedelta(days=13)).isoformat()]
         day = initial_week.isoformat()
         early = {"id": "first", "course": "同名课程", "date": day, "start": "08:00", "end": "09:35"}
         late = {**early, "id": "second", "start": "14:00", "end": "15:35"}
@@ -248,7 +299,104 @@ def test_competition_desktop_selects_exact_course_and_displays_results(tmp_path,
         state.update(exit_code=2)
         window._poll()
         assert window.campus.text() == "重新登录" and not window.start.isEnabled()
+        assert not window.week_cache
         assert window.notes.isVisible()
+        window.campus.click()
+        assert calls[-1] == ("login", ["--competition-login"])
+        state.update(exit_code=0)
+        window._poll()
+        assert calls[-1][0] == "list"
+        Path(calls[-1][1][-1]).write_text(json.dumps({"lectures": []}), encoding="utf-8")
+        window._poll()
+        assert all(not week for week in window.week_cache.values())
+    finally:
+        window.process = ""
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_competition_caches_only_successful_week_queries(tmp_path, monkeypatch):
+    """相邻周含空周直接切换，未查询到的周仍可重试。"""
+    import json
+    from datetime import date, timedelta
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from smartclass.desktop.competition import CompetitionWindow, CourseButton
+
+    app = QApplication.instance() or QApplication([])
+    cfg = Config()
+    cfg.paths.runs_root = str(tmp_path)
+    calls = []
+    state = {"running": False, "exit_code": 0, "log_file": "", "log_tail": []}
+    window = CompetitionWindow(cfg)
+
+    def launch(verb, args):
+        calls.append((verb, args))
+        return {"ok": True}
+
+    def finish(lectures, code=0):
+        result_path = Path(calls[-1][1][-1])
+        result_path.write_text(json.dumps({"lectures": lectures}), encoding="utf-8")
+        state["exit_code"] = code
+        window._poll()
+
+    def shown_ids():
+        app.processEvents()
+        return [card.lecture["id"] for card in window.findChildren(CourseButton) if card.isVisible()]
+
+    try:
+        window.jobs = SimpleNamespace(start=launch, status=lambda: state, cancel=lambda: {"ok": True})
+        window.week = current = date(2026, 12, 28)
+        window.mode, window.verified = "campus", True
+        window.show()
+        window.campus.click()
+        assert calls[-1][0] == "list"
+        assert calls[-1][1][:4] == ["--from", "2026-12-21", "--to", "2027-01-10"]
+        prev = {"id": "prev", "course": "上周课程", "date": "2026-12-27", "start": "08:00", "end": "09:35"}
+        this = {**prev, "id": "this", "course": "本周课程", "date": "2026-12-28"}
+        outside = {**prev, "id": "outside", "course": "范围外", "date": "2027-01-11"}
+        following = current + timedelta(days=7)
+        window._change_week(following)
+        assert window.week == current and not window.next.isEnabled()
+        finish([prev, this, outside])
+        assert shown_ids() == ["this"] and len(calls) == 1
+        window.prev.click()
+        assert shown_ids() == ["prev"] and len(calls) == 1
+        window.next.click()
+        window.next.click()
+        assert window.week == following and shown_ids() == [] and len(calls) == 1
+        assert "没有已发布的录播" in window.calendar_note.text()
+
+        uncached = following + timedelta(days=7)
+        window.next.click()
+        assert window.week == uncached and len(calls) == 2
+        finish([outside], code=1)
+        assert uncached not in window.week_cache
+        window.prev.click()
+        assert len(calls) == 2 and shown_ids() == []
+        window.next.click()
+        assert len(calls) == 3
+        window.stop.click()
+        finish([outside])
+        assert uncached not in window.week_cache
+
+        window.prev.click()
+        window.campus.click()
+        assert len(calls) == 4
+        assert calls[-1][1][:4] == ["--from", "2026-12-28", "--to", "2027-01-17"]
+        finish([{**outside, "date": ""}])
+        assert window.week_cache[following] == [] and uncached not in window.week_cache
+        assert "载入失败" in window.calendar_note.text()
+        window.campus.click()
+        assert len(calls) == 5
+        arriving = {**prev, "id": "arriving", "course": "新增课程", "date": "2027-01-04"}
+        finish([arriving])
+        assert shown_ids() == ["arriving"]
+        window.next.click()
+        assert window.week == uncached and not shown_ids() and len(calls) == 5
     finally:
         window.process = ""
         window.close()

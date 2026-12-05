@@ -252,7 +252,7 @@ def _persist(cfg: Config, changes: dict, ca_pem: str | None = None) -> dict:
             finally:
                 temp.unlink(missing_ok=True)
             updated = load_config(str(path))
-            for name in (*MODALITIES, "watch", "tls"):
+            for name in (*MODALITIES, "watch", "tls", "jury_service"):
                 setattr(cfg, name, getattr(updated, name))
     except Timeout as exc:
         raise OSError("另一个窗口正在保存配置，请稍后重试。") from exc

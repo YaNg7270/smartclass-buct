@@ -139,6 +139,8 @@ class CompetitionWindow(QMainWindow):
         self.cfg = cfg
         self.jobs = JobManager(cfg)
         self.week = monday_of(date.today())
+        self.week_cache: dict[date, list[dict]] = {}
+        self.list_weeks: tuple[date, ...] = ()
         self.mode = ""
         self.verified = False
         self.relogin = False
@@ -343,26 +345,54 @@ class CompetitionWindow(QMainWindow):
         self.detail.setText("点击一节示例课程，查看完整的处理流程。")
 
     def _enter_campus(self):
+        if self.process:
+            return
         if self.mode != "campus":
             self.week = monday_of(date.today())
         self.mode = "campus"
         if self.verified:
-            self._list_week()
+            self._list_week(refresh=True)
         else:
             self._display_week([], "在浏览器完成校园验证后，课表会自动载入。")
-            self._launch("login", [], "请在打开的浏览器窗口完成校园登录。")
+            self._launch("login", ["--competition-login"], "请在打开的浏览器窗口完成校园登录。")
 
     def _change_week(self, week):
+        if self.process:
+            return
         self.week = week
         if self.mode == "demo":
             self._refresh_demo()
         elif self.mode == "campus" and self.verified:
             self._list_week()
 
-    def _list_week(self):
+    def _list_week(self, *, refresh=False):
+        if not refresh and self.week in self.week_cache:
+            self._show_cached_week()
+            return
+
+        weeks = tuple(self.week + timedelta(days=offset) for offset in (-7, 0, 7))
         self._display_week([], "正在查询本周录播…")
-        self._launch("list", ["--from", self.week.isoformat(),
-                              "--to", (self.week + timedelta(days=6)).isoformat()], "正在载入周课表…")
+        self._launch("list", ["--from", weeks[0].isoformat(),
+                              "--to", (weeks[-1] + timedelta(days=6)).isoformat()], "正在载入周课表…")
+        self.list_weeks = weeks if self.process == "list" else ()
+
+    def _cache_weeks(self, weeks: tuple[date, ...], lectures: list[dict]) -> bool:
+        by_week: dict[date, list[dict]] = {week: [] for week in weeks}
+        for lecture in lectures:
+            try:
+                week = monday_of(date.fromisoformat(lecture["date"]))
+            except (KeyError, TypeError, ValueError):
+                return False
+            if week in by_week:
+                by_week[week].append(lecture)
+        self.week_cache.update(by_week)
+        return True
+
+    def _show_cached_week(self):
+        lectures = self.week_cache[self.week]
+        message = f"本周有 {len(lectures)} 节可用录播" if lectures else "本周没有已发布的录播，可以查看其他周。"
+        self._display_week(lectures, message)
+        self.detail.setText("点击一张课程卡片选中整节录播。" if lectures else "可以切换到相邻周查看其他录播。")
 
     def _update_controls(self):
         busy = bool(self.process)
@@ -372,6 +402,7 @@ class CompetitionWindow(QMainWindow):
         self.tracks.setEnabled(not busy and live_ready)
         self.retention.setEnabled(not busy and live_ready)
         self.campus.setText("校园录播" if self.verified else "重新登录" if self.relogin else "校园登录")
+        self.campus.setToolTip("刷新当前周和相邻两周的录播" if live_ready else "")
         if self.process == "login":
             status = "等待校园验证"
         elif self.mode == "demo":
@@ -415,7 +446,8 @@ class CompetitionWindow(QMainWindow):
         workspace = self.result_dir
         self.result_dir = None
         try:
-            return json.loads((Path(workspace.name) / "result.json").read_text(encoding="utf-8"))
+            payload = json.loads((Path(workspace.name) / "result.json").read_text(encoding="utf-8"))
+            return payload if isinstance(payload, dict) else {}
         except (OSError, ValueError):
             return {}
         finally:
@@ -433,6 +465,7 @@ class CompetitionWindow(QMainWindow):
             return
         self.timer.stop()
         verb, self.process = self.process, ""
+        weeks, self.list_weeks = self.list_weeks, ()
         payload = self._read_result()
         if self.stopping:
             self.stopping = False
@@ -442,18 +475,21 @@ class CompetitionWindow(QMainWindow):
         elif status["exit_code"] == 2 and verb in {"list", "run"}:
             self.verified = False
             self.relogin = True
+            self.week_cache.clear()
             self._display_week([], "校园会话已失效。点击右上方「重新登录」。")
             self.result_note.setText("此前完成的资料仍可查看。" if self.result else "重新登录后再处理本节课程。")
             self.detail.setText("重新登录后即可继续处理。")
         elif status["exit_code"] == 0 and verb == "login":
             self.verified = True
             self.relogin = False
+            self.week_cache.clear()
             self._list_week()
-        elif status["exit_code"] == 0 and verb == "list" and "lectures" in payload:
-            lectures = payload["lectures"]
-            message = f"本周有 {len(lectures)} 节可用录播" if lectures else "本周没有已发布的录播，可以查看其他周。"
-            self._display_week(lectures, message)
-            self.detail.setText("点击一张课程卡片选中整节录播。")
+        elif status["exit_code"] == 0 and verb == "list":
+            lectures = payload.get("lectures")
+            if not (weeks and isinstance(lectures, list) and self._cache_weeks(weeks, lectures)):
+                self._failure(verb)
+            elif self.mode == "campus" and self.week in weeks:
+                self._show_cached_week()
         elif status["exit_code"] == 0 and verb == "run" and payload.get("directory"):
             self._finished(payload)
         else:
@@ -467,7 +503,7 @@ class CompetitionWindow(QMainWindow):
             self.calendar_note.setText("课表载入失败，点击「校园录播」重试。")
             self.detail.setText("检查网络后可重试，也可以使用离线示例。")
         else:
-            self.detail.setText("处理未完成。可检查模型配置或在「高级设置」中查看运行日志。")
+            self.detail.setText("处理未完成。请检查网络后重试，也可以使用离线示例。")
             self.result_note.setText("此前完成的资料仍可查看。" if self.result else "本节处理未完成。")
         self.detail.setToolTip(reason)
         if reason:
@@ -488,17 +524,22 @@ class CompetitionWindow(QMainWindow):
             modalities.append("vision")
         if self.digest.isChecked():
             modalities.append("digest")
+        cfg = self.cfg
         try:
-            configured = all(gateway.endpoint(self.cfg, modality)[0] and
-                             (getattr(self.cfg, modality).model or getattr(self.cfg, modality).fallback_models)
+            # 应用长时间打开时，处理前也要重新检查随包服务有效期。
+            if cfg.jury_service:
+                cfg = load_config(cfg.config_path)
+            configured = all(gateway.endpoint(cfg, modality)[0] and gateway.models_for(cfg, modality)
                              for modality in modalities)
-        except ValueError:
+        except (OSError, ValueError):
             configured = False
         if not configured:
             if not self.result:
-                self.result_note.setText("配置模型服务后即可处理真实录播。")
-            self.detail.setText("请导入获准使用的学习配置，或填写模型服务。")
-            self._open_preferences()
+                self.result_note.setText("可使用离线示例。")
+            if cfg.jury_service == "expired":
+                self.detail.setText("这份评委包的处理服务已到期。请向参赛者获取更新。")
+            else:
+                self.detail.setText("真实录播处理服务未就绪。可体验离线示例，或在高级设置中配置服务。")
             return
         args = ["--date", self.selection["date"], "--lecture-id", self.selection["id"],
                 "--tracks", self.tracks.currentData(), "--keep-video", self.retention.currentData()]

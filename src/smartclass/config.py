@@ -160,6 +160,7 @@ class Config:
     tls: TlsConfig = field(default_factory=TlsConfig)
     schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
     config_path: str = ""
+    jury_service: str = ""
 
 
 def _apply(section, data) -> None:
@@ -171,6 +172,7 @@ def _apply(section, data) -> None:
 
 def load_config(path: str | None = None) -> Config:
     """按 内置默认 < 配置文件 的顺序合并配置。"""
+    from .jury import apply_jury_profile
     from .runtime import apply_portable_defaults, portable_user_root
 
     cfg = Config()
@@ -213,6 +215,7 @@ def load_config(path: str | None = None) -> Config:
     if cfg.site.storage_state:
         cfg.site.storage_state = str((anchor / Path(cfg.site.storage_state).expanduser()).resolve())
 
+    apply_jury_profile(cfg)
     # 环境变量兜底（便于临时切网关）
     if os.environ.get("SCLS_GATEWAY_URL"):
         from .gateway import origin

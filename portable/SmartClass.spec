@@ -21,6 +21,12 @@ if not (browser / "chrome.exe").is_file() or not (notices / "versions.txt").is_f
 assets = [(str(notices), "licenses"),
           (str(source / "web" / "templates"), "smartclass/web/templates"),
           (str(source / "web" / "static"), "smartclass/web/static")]
+jury_profile_path = os.environ.get("SCLS_JURY_PROFILE")
+if jury_profile_path is not None:
+    jury_profile = Path(jury_profile_path)
+    if jury_profile.name != "model.json" or jury_profile.is_symlink() or not jury_profile.is_file():
+        raise SystemExit("SCLS_JURY_PROFILE 必须指向名为 model.json 的常规文件。")
+    assets.append((str(jury_profile.resolve()), "jury"))
 for path in (source / "desktop").rglob("*"):
     if path.is_file() and path.suffix.lower() in {".svg", ".qss", ".png", ".ttf", ".otf", ".txt", ".md"}:
         assets.append((str(path), str(path.relative_to(root / "src").parent)))

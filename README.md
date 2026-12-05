@@ -56,7 +56,7 @@ smartclass-buct/
 2. 从周课表选择一节课，点击「开始处理」。
 3. 从左侧打开笔记、作业或资料文件夹。示例会在本地编码短片，转写、课件文字和笔记使用带标记的预置内容。
 
-使用真实录播时，点击「校园登录」并在官方页面手动验证。通过「高级设置 → 模型配置与导入」配置有权限使用的服务。课表按周展示当前可用录播。资料和配置位于 `%LOCALAPPDATA%\SmartClass-Competition`。
+使用真实录播时，点击「校园登录」并在官方页面手动验证。评委私发版可以直接选课并开始处理。普通版通过「高级设置 → 模型配置与导入」录入有权限的服务。首次查询会同时加载当前周和相邻两周。资料和配置位于 `%LOCALAPPDATA%\SmartClass-Competition`。
 
 在本分支安装 `python -m pip install -e ".[desktop]"` 后，可用 `python -m smartclass.desktop.competition` 从源码打开比赛版。原桌面入口为 `scls desktop`；历史便携版保存在 `portable/frozen-2026-11-13` 分支。
 
