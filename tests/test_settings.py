@@ -105,6 +105,103 @@ def test_switch_to_dashscope_keeps_existing_chat_services(tmp_path, monkeypatch)
     assert "old-access" not in repr(snapshot) and "new-access" not in repr(snapshot)
 
 
+def test_bailian_preset_replaces_old_model_services_and_trust(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path, monkeypatch)
+    path = Path(cfg.config_path)
+    path.write_text(
+        '# 保留其他配置\n[watch]\ncourses = ["化工原理"]\n'
+        '[asr]\nprovider = "whisper"\nchunk_seconds = 42\n'
+        'gateway_url = "https://old.example/v1"\ngateway_key = "old-asr-key"\n'
+        'model = "old-asr"\nfallback_models = ["old-asr-fallback"]\n'
+        '[vision]\ngateway_url = "https://vision.example/v1"\ngateway_key = "old-vision-key"\n'
+        'model = "old-vision"\nfallback_models = ["old-vision-fallback"]\ninherit_key = false\n'
+        '[digest]\ngateway_key = "old-digest-key"\n'
+        'model = "old-digest"\nfallback_models = ["old-digest-fallback"]\ninherit_key = false\n'
+        '[tls]\nca_pem = "旧网关证书"\n[tls.origins]\nasr = "https://old.example:443"\n',
+        encoding="utf-8",
+    )
+    snapshot = settings.configure_bailian(cfg, "  fixture-bailian-access  ")
+    loaded = load_config(cfg.config_path)
+    assert snapshot == settings.settings_snapshot(loaded)
+    assert "fixture-bailian-access" not in repr(snapshot) and "old-" not in repr(snapshot)
+    assert all(snapshot[name]["has_key"] and not snapshot[name]["has_ca"] for name in settings.MODALITIES)
+    assert loaded.asr.provider == "gateway" and loaded.asr.protocol == "dashscope"
+    assert gateway.models_for(loaded, "asr") == ["qwen-audio-3.1-asr-flash"]
+    host = "https://dashscope.aliyuncs.com"
+    assert gateway.endpoint(loaded, "asr") == (
+        host + "/api/v1/services/aigc/multimodal-generation/generation", "fixture-bailian-access",
+    )
+    for name in ("vision", "digest"):
+        sec = getattr(loaded, name)
+        assert (sec.gateway_url, sec.gateway_key, sec.inherit_key) == ("", "", True)
+        assert gateway.models_for(loaded, name) == ["qwen4-max"]
+        assert gateway.endpoint(loaded, name) == (
+            host + "/compatible-mode/v1/chat/completions", "fixture-bailian-access",
+        )
+    assert loaded.tls.ca_pem == "" and loaded.tls.origins == {}
+    assert loaded.watch.courses == ["化工原理"] and loaded.asr.chunk_seconds == 42
+    assert "# 保留其他配置" in path.read_text(encoding="utf-8")
+
+
+def test_bailian_csv_reads_bom_and_workspace_endpoint(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path, monkeypatch)
+    url = "https://fixture.cn-beijing.maas.aliyuncs.com/api/v1"
+    path = tmp_path / "百炼密钥.csv"
+    path.write_text(
+        f'dashScope,"{url}/"\napiKey,fixture-access\nworkspaceName,默认业务空间\n',
+        encoding="utf-8-sig",
+    )
+    snapshot = settings.import_bailian_csv(cfg, path)
+    assert snapshot["asr"]["url"] == url and snapshot["asr"]["has_key"]
+    assert gateway.endpoint(load_config(cfg.config_path), "digest") == (
+        "https://fixture.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions", "fixture-access",
+    )
+    assert "fixture-access" not in repr(snapshot)
+
+
+def test_invalid_bailian_csv_preserves_settings_and_masks_values(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path, monkeypatch)
+    original = settings.save_settings(cfg, {"watch": {"courses": ["物理"]}})
+    config_path = Path(cfg.config_path)
+    original_bytes = config_path.read_bytes()
+    path = tmp_path / "百炼密钥.csv"
+    good = b"dashScope,https://dashscope.aliyuncs.com/api/v1\napiKey,fixture-access\n"
+    for invalid in (
+            good + b"apiKey,fixture-duplicate\n",
+            good + b"other,one\nother,two\n",
+            good + b"broken,fixture-access,extra-column\n",
+            b"dashScope,https://dashscope.aliyuncs.com/api/v1\n",
+            good.replace(b"fixture-access", b'"fixture-access\nsecond-line"'),
+            good.replace(b"fixture-access", b""),
+            good.replace(b"dashscope.aliyuncs.com", b"dashscope.aliyuncs.com.example"),
+            good.replace(b"dashscope.aliyuncs.com", b"bad\\label.cn-beijing.maas.aliyuncs.com"),
+            good.replace(b"https://", b"http://"),
+            good.replace(b"/api/v1", b"/api/v1?key=fixture-access"),
+            good + b"\xff",
+            good + b" " * (64 * 1024),
+    ):
+        path.write_bytes(invalid)
+        with pytest.raises(ValueError) as exc:
+            settings.import_bailian_csv(cfg, path)
+        assert "fixture-access" not in str(exc.value)
+        assert config_path.read_bytes() == original_bytes
+        assert settings.settings_snapshot(cfg) == original
+
+
+def test_bailian_preset_does_not_save_new_key_with_a_stale_disk_origin(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path, monkeypatch)
+    settings.save_settings(cfg, {"asr": {"url": "https://old.example/v1", "key": "old-key"}})
+    path = Path(cfg.config_path)
+    original_bytes = path.read_bytes()
+    for variable, value in (("SCLS_GATEWAY_URL", "https://dashscope.aliyuncs.com/api/v1"),
+                            ("SCLS_GATEWAY_KEY", "environment-key")):
+        monkeypatch.setenv(variable, value)
+        with pytest.raises(ValueError, match=variable):
+            settings.configure_bailian(load_config(cfg.config_path), "fixture-new-key")
+        assert path.read_bytes() == original_bytes
+        monkeypatch.delenv(variable)
+
+
 def test_dashscope_profile_uses_explicit_chat_endpoints(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
     settings.save_settings(cfg, {"asr": {"url": "https://old.example/v1", "key": "old"},

@@ -24,7 +24,7 @@ from ..state import log_dir, state_dir
 from ..web.jobs import JobManager
 from .demo import demo_lectures, run_demo
 from .paper import ASSETS, button, icon, label, scroll_page
-from .preferences import Preferences
+from .preferences import ModelSetup, Preferences
 from .report import export_report
 
 
@@ -202,8 +202,10 @@ class CompetitionWindow(QMainWindow):
         header.addStretch()
         self.connection = label("尚未连接校园", "quiet")
         header.addWidget(self.connection)
+        self.model_setup = button("配置模型", self._open_model_setup, role="secondary")
         self.demo = button("体验示例", self._enter_demo, role="secondary")
         self.campus = button("校园登录", self._enter_campus, role="secondary")
+        header.addWidget(self.model_setup)
         header.addWidget(self.demo)
         header.addWidget(self.campus)
         return header
@@ -455,8 +457,9 @@ class CompetitionWindow(QMainWindow):
 
     def _update_controls(self):
         busy = bool(self.process)
-        for control in (self.demo, self.campus, self.slides, self.digest, self.preferences):
+        for control in (self.demo, self.campus, self.slides, self.digest, self.model_setup, self.preferences):
             control.setEnabled(not busy)
+        self.model_setup.setVisible(self.cfg.jury_service != "active")
         self.destination.setEnabled(not busy)
         live_ready = self.mode == "campus" and self.verified
         self.tracks.setEnabled(not busy and live_ready)
@@ -645,7 +648,8 @@ class CompetitionWindow(QMainWindow):
             if cfg.jury_service == "expired":
                 self.detail.setText("这份评委包的处理服务已到期。请向参赛者获取更新。")
             else:
-                self.detail.setText("真实录播处理服务未就绪。可体验离线示例，或在高级设置中配置服务。")
+                self.detail.setText("处理真实录播前，请先配置模型。")
+                self._open_model_setup()
             return
         target = self._prepare_output()
         if target is None:
@@ -725,6 +729,15 @@ class CompetitionWindow(QMainWindow):
         else:
             self.result_note.setText("离线示例已生成" if self.mode == "demo" else "本节资料已生成")
         self.detail.setText("处理完成。在左侧打开笔记、作业或资料文件夹。")
+
+    def _open_model_setup(self):
+        dialog = ModelSetup(self.cfg, self)
+        result = dialog.exec()
+        if result == ModelSetup.MANUAL_SETUP:
+            self._open_preferences()
+        elif result == QDialog.DialogCode.Accepted:
+            self.detail.setText("模型配置已保存。")
+        self._update_controls()
 
     def _open_preferences(self):
         dialog = QDialog(self)

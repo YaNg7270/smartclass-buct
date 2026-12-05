@@ -1,12 +1,13 @@
 """在本地窗口编辑三种模型服务与每日课程清单。"""
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLineEdit,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLineEdit,
     QMessageBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from ..settings import save_settings, settings_snapshot
+from ..settings import configure_bailian, import_bailian_csv, save_settings, settings_snapshot
 from .paper import button, label
 
 
@@ -120,3 +121,79 @@ class Preferences(QWidget):
             return
         self.feedback.setText("导入成功。返回工作台，登录校园平台后即可选择课程。")
         QMessageBox.information(self, "配置已导入", self.feedback.text())
+
+
+class ModelSetup(QDialog):
+    MANUAL_SETUP = 2
+
+    def __init__(self, cfg, parent=None):
+        super().__init__(parent)
+        self.cfg = cfg
+        self.setWindowTitle("配置模型")
+        self.setMinimumWidth(480)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+        layout.addWidget(label("百炼快速配置", "heading"))
+        hint = label("导入北京工作空间的 API Key CSV，或粘贴北京默认地址的 API Key。软件会自动填写两种模型。", "quiet")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        import_button = button("导入百炼 API Key CSV", self._choose_csv, role="primary")
+        import_button.setAutoDefault(False)
+        layout.addWidget(import_button)
+
+        key_form = QFormLayout()
+        self.key = QLineEdit()
+        self.key.setAccessibleName("百炼 API Key")
+        self.key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key.setPlaceholderText("粘贴你的百炼 API Key")
+        key_form.addRow("API Key", self.key)
+        layout.addLayout(key_form)
+        actions = QHBoxLayout()
+        manual = button("手动配置", lambda: self.done(self.MANUAL_SETUP), role="flat")
+        manual.setAutoDefault(False)
+        actions.addWidget(manual)
+        guide = label('<a href="https://help.aliyun.com/zh/model-studio/get-api-key">获取 API Key</a>', "quiet")
+        guide.setTextFormat(Qt.TextFormat.RichText)
+        guide.setOpenExternalLinks(True)
+        actions.addWidget(guide)
+        actions.addStretch()
+        save = button("保存配置", self._save_key, role="secondary")
+        save.setEnabled(False)
+        save.setAutoDefault(False)
+        actions.addWidget(save)
+        self.key.textChanged.connect(lambda value: save.setEnabled(bool(value.strip())))
+        self.key.returnPressed.connect(save.click)
+        layout.addLayout(actions)
+
+        self.feedback = label("", "quiet")
+        self.feedback.setWordWrap(True)
+        self.feedback.hide()
+        layout.addWidget(self.feedback)
+
+    def _choose_csv(self):
+        filename, _ = QFileDialog.getOpenFileName(self, "选择百炼 API Key CSV", "", "百炼 API Key (*.csv)")
+        if filename:
+            self._apply(import_bailian_csv, filename)
+
+    def _save_key(self):
+        self._apply(configure_bailian, self.key.text())
+
+    def _apply(self, configure, value):
+        if any(section.model or section.gateway_url
+               for section in (self.cfg.asr, self.cfg.vision, self.cfg.digest)):
+            confirm = QMessageBox.question(
+                self, "更换模型配置", "将用这份百炼配置替换现有模型设置。继续吗？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if confirm != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            configure(self.cfg, value)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.feedback.setText(str(exc))
+            self.feedback.show()
+            return
+        self.key.clear()
+        self.accept()

@@ -1,11 +1,13 @@
 """桌面 API 设置：只返回凭据状态，按字段修改用户已有的 TOML。"""
 from __future__ import annotations
 
+import csv
 import json
 import os
 import re
 import ssl
 import tempfile
+from io import StringIO
 from pathlib import Path
 
 from filelock import FileLock, Timeout
@@ -14,8 +16,10 @@ from tomlkit.exceptions import TOMLKitError
 
 from . import gateway
 from .config import Config, load_config
+from .jury import is_beijing_dashscope
 
 MODALITIES = ("asr", "vision", "digest")
+_BAILIAN_CSV_MAX_BYTES = 64 * 1024
 _CERTIFICATE = re.compile(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n\t ]+-----END CERTIFICATE-----")
 
 
@@ -111,6 +115,54 @@ def _origins(doc) -> dict:
 def save_settings(cfg: Config, payload: dict) -> dict:
     """基于最新文件合并补丁，写入成功后刷新界面所持的配置。"""
     return _persist(cfg, _updates(payload))
+
+
+def configure_bailian(cfg: Config, key: str, url: str = "https://dashscope.aliyuncs.com/api/v1") -> dict:
+    """使用同一个百炼北京业务空间配置转写、课件识别和笔记。"""
+    key = _text(key, "百炼 API 密钥")
+    url = _text(url, "百炼 API 地址").rstrip("/")
+    if not key or len(key) > 512 or not key.isascii() or any(char.isspace() for char in key):
+        raise ValueError("请输入有效的百炼 API 密钥。")
+    if len(url) > 2048 or not is_beijing_dashscope(url):
+        raise ValueError("百炼 API 地址须为北京业务空间的 HTTPS /api/v1 地址。")
+    gateway.origin(url)
+    if os.environ.get("SCLS_GATEWAY_URL") or os.environ.get("SCLS_GATEWAY_KEY"):
+        raise ValueError("请先取消 SCLS_GATEWAY_URL 和 SCLS_GATEWAY_KEY 环境变量，再应用百炼配置。")
+
+    changes = {
+        "asr": {"provider": "gateway", "protocol": "dashscope", "gateway_url": url,
+                "gateway_key": key, "model": "qwen-audio-3.1-asr-flash", "fallback_models": []},
+        **{name: {"gateway_url": "", "gateway_key": "", "inherit_key": True,
+                  "model": "qwen4-max", "fallback_models": []}
+           for name in ("vision", "digest")},
+    }
+    return _persist(cfg, changes, ca_pem="")
+
+
+def import_bailian_csv(cfg: Config, path: str | Path) -> dict:
+    """读取用户选定的百炼密钥 CSV，校验通过后写入配置。"""
+    try:
+        with Path(path).open("rb") as src:
+            raw = src.read(_BAILIAN_CSV_MAX_BYTES + 1)
+    except OSError:
+        raise OSError("无法读取选定的百炼 CSV 文件。") from None
+    if len(raw) > _BAILIAN_CSV_MAX_BYTES:
+        raise ValueError("百炼 CSV 文件过大。")
+    try:
+        entries = {}
+        reader = csv.reader(StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
+        for row in reader:
+            if not row:
+                continue
+            name, value = row
+            name = _text(name, "字段名")
+            if not name or name in entries:
+                raise ValueError
+            entries[name] = value
+        url, key = entries["dashScope"], entries["apiKey"]
+    except (ValueError, csv.Error, KeyError):
+        raise ValueError("请导入包含 dashScope 和 apiKey 的百炼 UTF-8 CSV。") from None
+    return configure_bailian(cfg, key, url)
 
 
 def _keep_chat_services(doc, changes: dict, before: dict) -> None:
