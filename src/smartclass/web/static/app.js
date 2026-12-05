@@ -141,6 +141,10 @@ setInterval(poll, 2000);
   const date = document.getElementById("f-date");
   const from = document.getElementById("f-from");
   const to = document.getElementById("f-to");
+  const courseInput = document.getElementById("f-course");
+  const noSlides = document.getElementById("f-noslides");
+  const noDigest = document.getElementById("f-nodigest");
+  const noOverview = document.getElementById("f-nooverview");
 
   const showMsg = (text, cls) => {
     msg.hidden = false;
@@ -148,33 +152,45 @@ setInterval(poll, 2000);
     msg.textContent = text;
   };
 
-  verb.addEventListener("change", () => {
+  const syncFields = () => {
     runOnly.hidden = verb.value !== "run";
     resumeOnly.hidden = verb.value !== "resume";
-  });
+    const review = verb.value === "review";
+    for (const input of [date, from, to, noSlides, noDigest]) {
+      input.closest("label").hidden = input.disabled = review;
+    }
+    noOverview.closest("label").hidden = noOverview.disabled = !review;
+    courseInput.placeholder = review ? "完整课程名，留空处理所有课程" : "模糊匹配，可留空";
+  };
+  verb.addEventListener("change", syncFields);
+  syncFields();
 
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     msg.hidden = true;
     const body = { verb: verb.value };
-    if (date.value) body.date = date.value;
-    if (from.value) body.date_from = from.value;
-    if (to.value) body.date_to = to.value;
-    const course = document.getElementById("f-course").value.trim();
+    const course = courseInput.value.trim();
     if (course) body.course = course;
-    const unit = document.getElementById("f-unit").value;
-    if (unit) body.unit = unit;
-    const tracks = document.getElementById("f-tracks").value.trim();
-    if (tracks) body.tracks = tracks;
-    const keep = document.getElementById("f-keep").value;
-    if (keep) body.keep_video = keep;
-    const dir = document.getElementById("f-dir").value.trim();
-    if (dir) body.dir = dir;
+    if (body.verb !== "review") {
+      if (date.value) body.date = date.value;
+      if (from.value) body.date_from = from.value;
+      if (to.value) body.date_to = to.value;
+      const unit = document.getElementById("f-unit").value;
+      if (unit) body.unit = unit;
+      const tracks = document.getElementById("f-tracks").value.trim();
+      if (tracks) body.tracks = tracks;
+      const keep = document.getElementById("f-keep").value;
+      if (keep) body.keep_video = keep;
+      const dir = document.getElementById("f-dir").value.trim();
+      if (dir) body.dir = dir;
+    }
     for (const [id, key] of [
       ["f-dry", "dry_run"], ["f-force", "force"],
       ["f-noslides", "no_slides"], ["f-nodigest", "no_digest"],
+      ["f-nooverview", "no_overview"],
     ]) {
-      if (document.getElementById(id).checked) body[key] = true;
+      const input = document.getElementById(id);
+      if (!input.disabled && input.checked) body[key] = true;
     }
 
     if (body.verb === "resume" && !body.dir) {

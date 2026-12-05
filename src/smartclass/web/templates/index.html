@@ -13,6 +13,7 @@
           <option value="resume">resume 续跑已有数据</option>
           <option value="daily">daily 今日监控清单</option>
           <option value="list">list 只看课时列表</option>
+          <option value="review">review 复习资料</option>
         </select>
       </label>
       <label>日期 <input type="date" name="date" id="f-date"></label>
@@ -46,6 +47,7 @@
       <label><input type="checkbox" name="force" id="f-force"> force 忽略缓存</label>
       <label><input type="checkbox" name="no_slides" id="f-noslides"> 跳过课件 OCR</label>
       <label><input type="checkbox" name="no_digest" id="f-nodigest"> 跳过作业/笔记</label>
+      <label hidden><input type="checkbox" name="no_overview" id="f-nooverview" disabled> 不生成课程总览</label>
       <button type="submit" class="primary" id="job-submit">启动任务</button>
       <button type="button" id="job-cancel" hidden>取消任务</button>
     </div>

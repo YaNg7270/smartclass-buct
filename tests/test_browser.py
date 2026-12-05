@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from smartclass import browser, cli, state  # noqa: E402
 from smartclass.config import Config, load_config  # noqa: E402
+from smartclass.discover import Session  # noqa: E402
 
 
 SITE = "https://class.example.test"
@@ -26,6 +28,65 @@ def _home(*accounts, status=200):
 
 def _cookie(name, domain, expires=-1):
     return {"name": name, "value": "fixture", "domain": domain, "path": "/", "expires": expires}
+
+
+def _stub_launcher(monkeypatch, ctx):
+    pw = Mock()
+    launch = pw.chromium.launch_persistent_context
+    launch.return_value = ctx
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", lambda: nullcontext(pw))
+    return launch
+
+
+def test_startup_focuses_campus_page_and_closes_only_restored_blanks(tmp_path, monkeypatch):
+    """旧会话可能恢复十几个空白标签；登录后才新开的认证弹窗应保留。"""
+    cfg = Config()
+    cfg.site.profile_dir = str(tmp_path)
+    cfg.site.base_url = SITE
+    blanks = [Mock(url="about:blank") for _ in range(12)]
+    campus = _home()
+    other = Mock(url="https://other.example.test/")
+    popup = Mock(url="about:blank")
+    ctx = Mock()
+    ctx.pages = [*blanks[:2], campus, other, *blanks[2:]]
+    launch = _stub_launcher(monkeypatch, ctx)
+
+    with browser.browser_session(cfg, headed=True) as (_, page):
+        assert page is campus
+        page.bring_to_front.assert_called_once_with()
+        for blank in blanks:
+            blank.close.assert_called_once_with()
+        ctx.pages.append(popup)
+
+    options = launch.call_args.kwargs
+    assert options["user_data_dir"] == str(tmp_path)
+    assert "--restore-last-session" in options["args"]
+    assert options["ignore_default_args"] == ["about:blank"]
+    ctx.new_page.assert_not_called()
+    for tab in (campus, other, popup):
+        tab.close.assert_not_called()
+
+
+def test_startup_reuses_one_blank_and_creates_a_page_only_if_empty(tmp_path, monkeypatch):
+    cfg = Config()
+    cfg.site.profile_dir = str(tmp_path)
+    ctx = Mock()
+    first = Mock(url="chrome://newtab/")
+    extra = Mock(url="chrome://new-tab-page/")
+    ctx.pages = [first, extra]
+    _stub_launcher(monkeypatch, ctx)
+
+    with browser.browser_session(cfg) as (_, page):
+        assert page is first
+    first.close.assert_not_called()
+    first.bring_to_front.assert_not_called()
+    extra.close.assert_called_once_with()
+    ctx.new_page.assert_not_called()
+
+    ctx.pages = []
+    with browser.browser_session(cfg) as (_, page):
+        assert page is ctx.new_page.return_value
+    ctx.new_page.assert_called_once_with()
 
 
 def test_windows_cookie_reader_is_busy_not_a_logged_out_account(tmp_path):
@@ -117,6 +178,60 @@ def test_guest_after_import_needs_manual_login_without_waiting(tmp_path):
 
     with pytest.raises(browser.LoginRequired, match="scls login"):
         browser.ensure_logged_in(page, cfg, headed=False)
+    page.wait_for_timeout.assert_not_called()
+
+
+def test_headed_list_continues_in_authenticated_popup_after_original_closes(monkeypatch):
+    """认证替换原标签页后，后续查课要使用仍打开的页面。"""
+    cfg = Config()
+    cfg.site.base_url = SITE
+    page = _home("guest")
+    page.evaluate.return_value = "guest"
+    old = _home()
+    popup = _home()
+    popup.evaluate.return_value = "member"
+    popup.is_closed.return_value = False
+    ctx = page.context
+    ctx.pages = [page, old]
+    check = _home("member")
+    ctx.new_page.return_value = check
+
+    def replace_tab(event, timeout):
+        assert event == "close"
+        page.is_closed.return_value = True
+        ctx.pages = [old, popup]
+        raise browser.PlaywrightTimeout("窗口仍打开")
+
+    ctx.wait_for_event.side_effect = replace_tab
+    monkeypatch.setattr(cli, "load_config", lambda path: cfg)
+    monkeypatch.setattr(cli, "browser_session", lambda cfg, headed: nullcontext((ctx, page)))
+    session = Session("fixture", course="测试课", date="2026-11-18", start="08:00", end="08:45")
+    discover = Mock(return_value=[session])
+    monkeypatch.setattr(cli, "discover", discover)
+
+    assert cli.main(["list", "--headed", "--date", session.date]) == 0
+    assert discover.call_args.args[1] is popup
+    old.evaluate.assert_not_called()
+    popup.goto.assert_not_called()
+    page.goto.assert_called_once()
+    ctx.new_page.assert_called_once_with()
+    check.goto.assert_called_once()
+    check.close.assert_called_once_with()
+
+
+def test_closing_login_window_exits_with_actionable_message():
+    cfg = Config()
+    cfg.site.base_url = SITE
+    page = _home("guest")
+    page.evaluate.return_value = "guest"
+    ctx = page.context
+    ctx.pages = [page]
+    ctx.wait_for_event.return_value = None  # 浏览器上下文已发出 close
+
+    with pytest.raises(RuntimeError, match="登录窗口已关闭.*scls login") as caught:
+        browser.ensure_logged_in(page, cfg, headed=True)
+    assert not isinstance(caught.value, browser.LoginRequired)
+    ctx.new_page.assert_not_called()
     page.wait_for_timeout.assert_not_called()
 
 

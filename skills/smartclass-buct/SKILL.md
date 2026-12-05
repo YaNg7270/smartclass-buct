@@ -45,6 +45,7 @@ scls run --date 2026-10-12 --course 化工导论 --dry-run
 | "每小节分别总结" | 加 `--unit session`（默认是按整课 `lecture`） |
 | "视频太占地方" | `--keep-video none`（只留音频+帧）或默认 `compressed`；历史数据用 `scls prune` |
 | "每天晚上自动总结" | `scls schedule install --time 22:30`（先配 `[watch] courses`） |
+| "把这门课整理成复习资料/Obsidian" | `scls review --course <课程>`（产物在 `data/<课程>/复习/`，幂等增量） |
 | "把之前的整理成整课包" | `scls regroup`（原地合并，不重新下载） |
 | "目录太深/想扁平化" | `scls migrate-layout`（先加 `--dry-run` 看要移动什么） |
 | "跑得太慢/能不能快点" | 先 `scls bench --run <已缓存的小节>` 测网关并发，再调 `[concurrency] gateway`；`--jobs N` 可临时覆盖 |

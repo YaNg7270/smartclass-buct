@@ -26,7 +26,7 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TRACKS_RE = re.compile(r"^[\w,]+$")
 _UNIT_CHOICES = {"lecture", "session", "both"}
 _KEEP_CHOICES = {"none", "compressed", "original"}
-_VERBS = {"run", "resume", "daily", "list"}
+_VERBS = {"run", "resume", "daily", "list", "review"}
 
 
 def create_app(cfg: Config) -> "Flask":
@@ -53,7 +53,9 @@ def create_app(cfg: Config) -> "Flask":
             dates.append({"name": d.name, "lectures": scan.lectures_in(cfg, name, d.name)})
         if not dates:
             flask.abort(404)
-        return flask.render_template("course.html", course=name, dates=dates)
+        return flask.render_template("course.html", course=name, dates=dates,
+                                     review_exists=(_review_root(name)
+                                                    / "README.md").is_file())
 
     @app.get("/lecture/<course>/<date>")
     @app.get("/lecture/<course>/<date>/<uid>")
@@ -97,6 +99,16 @@ def create_app(cfg: Config) -> "Flask":
             resume_hint=resume_hint,
             lectures=[x["uid"] for x in lectures],
         )
+
+    @app.get("/review/<name>")
+    def review_page(name: str):
+        """只读展示 data/<课程>/复习/ 下的 Markdown（MOC + 各讲页 + 总览）。"""
+        root = _review_root(name)
+        if not root.is_dir():
+            flask.abort(404)
+        paths = sorted(root.glob("*.md"), key=lambda p: (p.name != "README.md", p.name))
+        pages = [{"name": p.stem, "html": _read_text(p, render_md)} for p in paths]
+        return flask.render_template("review.html", course=name, pages=pages)
 
     @app.get("/search")
     def search():
@@ -204,6 +216,10 @@ def create_app(cfg: Config) -> "Flask":
 
     # ---- 模板辅助 --------------------------------------------------------- #
 
+    def _review_root(name: str) -> Path:
+        return (runs_root(cfg) / safe_name(name, "课程")
+                / (cfg.review.folder or "复习"))
+
     def _login_state() -> dict:
         detail = None
         if login_needed(cfg):
@@ -229,7 +245,7 @@ def _build_args(data: dict):
         return "请求体必须是 JSON 对象。"
     verb = str(data.get("verb") or "")
     if verb not in _VERBS:
-        return "verb 必须是 run / resume / daily / list 之一。"
+        return "verb 必须是 run / resume / daily / list / review 之一。"
 
     def opt(key: str):
         v = data.get(key)
@@ -290,6 +306,13 @@ def _build_args(data: dict):
             argv += ["--keep-video", keep]
         for key, optname in (("force", "--force"), ("dry_run", "--dry-run"),
                              ("no_slides", "--no-slides"), ("no_digest", "--no-digest")):
+            if flag(key):
+                argv.append(optname)
+    elif verb == "review":
+        if course:
+            argv += ["--course", course]
+        for key, optname in (("force", "--force"), ("dry_run", "--dry-run"),
+                             ("no_overview", "--no-overview")):
             if flag(key):
                 argv.append(optname)
     else:  # list：仅筛选参数

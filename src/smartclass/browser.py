@@ -8,7 +8,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeout
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Page, TimeoutError as PlaywrightTimeout
 
 from .config import Config
 from .runtime import bundled_file
@@ -78,10 +79,24 @@ def browser_session(cfg: Config, headed: bool = False):
             executable_path=bundled_file("chromium", "chrome.exe"),
             headless=not headed,
             args=["--disable-blink-features=AutomationControlled", "--restore-last-session"],
+            # 恢复会话 Cookie 时，Playwright 默认传入的 about:blank 会被逐次追加到旧标签。
+            ignore_default_args=["about:blank"],
             viewport={"width": 1440, "height": 900},
         )
         try:
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            tabs = ctx.pages
+            blanks = [tab for tab in tabs
+                      if tab.url in ("about:blank", "chrome://newtab/", "chrome://new-tab-page/")]
+            site = _origin(cfg.site.base_url)
+            page = next((tab for tab in tabs if _origin(tab.url) == site), None)
+            if page is None:
+                page = (blanks or tabs)[0] if tabs else ctx.new_page()
+            # 只清理启动时已经存在的空白页，后续统一认证可能另开窗口。
+            for blank in blanks:
+                if blank is not page:
+                    blank.close()
+            if headed:
+                page.bring_to_front()
             page.set_default_timeout(30000)
             yield ctx, page
         finally:
@@ -153,43 +168,65 @@ def is_logged_in(page, cfg: Config) -> bool:
     return account.json_value() == "member"
 
 
-def ensure_logged_in(page, cfg: Config, headed: bool, interactive: bool = True) -> None:
-    """确认登录；未登录时（有头模式下）等待用户手工登录。"""
+def _confirmed_login_page(page: Page, member_tab: Page, cfg: Config) -> Page | None:
+    """用独立首页核实登录，优先保留用户原来的工作页。"""
+    check = page.context.new_page()
+    working = None
+    try:
+        if is_logged_in(check, cfg):
+            working = next((tab for tab in (page, member_tab) if not tab.is_closed()), check)
+        return working
+    finally:
+        if working is not check:
+            check.close()
+
+
+def ensure_logged_in(page: Page, cfg: Config, headed: bool, interactive: bool = True) -> Page:
+    """确认登录并返回可继续操作的标签页；统一认证有时会关闭最初的页面。"""
+    ctx = page.context
+    previous_tabs = set(ctx.pages) - {page} if headed and interactive else set()
     if is_logged_in(page, cfg):
         _log("登录态有效")
-        return
-    if _load_storage_state(page.context, cfg) and is_logged_in(page, cfg):
+        return page
+    if _load_storage_state(ctx, cfg) and is_logged_in(page, cfg):
         _log("已恢复配置中指定的登录态")
-        return
+        return page
 
     if not interactive or not headed:
         raise LoginRequired("校园平台要求验证，请运行 `scls login` 手工登录一次。")
 
     _log("请在校园页面手工登录。等待期间不会刷新页面。")
-    ctx = page.context
-    previous_tabs = set(ctx.pages) - {page}
+    closed_message = "登录窗口已关闭。请重新运行 `scls login` 完成手工登录。"
+    site = _origin(cfg.site.base_url)
     deadline = time.monotonic() + cfg.site.login_timeout
     while time.monotonic() < deadline:
-        for tab in ctx.pages:
-            if tab in previous_tabs or _origin(tab.url) != _origin(cfg.site.base_url):
+        tabs = [tab for tab in ctx.pages if tab not in previous_tabs]
+        if not tabs:
+            raise RuntimeError(closed_message)
+        for tab in tabs:
+            if _origin(tab.url) != site:
                 continue
             try:
-                if tab.evaluate(_ACCOUNT_READY) == "member":
-                    break
-            except Exception:
-                pass  # 登录跳转中，下一次检查新的文档
-        else:
-            page.wait_for_timeout(1000)
-            continue
-        # 只有在已完成页面出现后才导航；独立标签页验证跨页面鉴权，不打断手工操作。
-        check = ctx.new_page()
+                member = tab.evaluate(_ACCOUNT_READY) == "member"
+            except PlaywrightError:
+                continue  # 登录跳转中，下一次检查新的文档
+            if member:
+                try:
+                    working = _confirmed_login_page(page, tab, cfg)
+                except PlaywrightError:
+                    if not ctx.pages:
+                        raise RuntimeError(closed_message) from None
+                    raise
+                if working is not None:
+                    _log("校园平台已确认登录。")
+                    return working
+                break
+        # 等待整个上下文的关闭事件，给 Playwright 派发弹窗和导航事件的时间。
         try:
-            if is_logged_in(check, cfg):
-                _log("校园平台已确认登录。")
-                return
-        finally:
-            check.close()
-        page.wait_for_timeout(1000)
+            ctx.wait_for_event("close", timeout=1000)
+        except PlaywrightTimeout:
+            continue
+        raise RuntimeError(closed_message)
     raise LoginRequired(f"等待手工登录超时（{cfg.site.login_timeout}s）。")
 
 

@@ -114,7 +114,7 @@ def cmd_list(args) -> int:
     cfg = load_config(args.config)
     date_from, date_to = _resolve_range(args)
     with browser_session(cfg, headed=args.headed) as (_, page):
-        ensure_logged_in(page, cfg, headed=args.headed, interactive=args.headed)
+        page = ensure_logged_in(page, cfg, headed=args.headed, interactive=args.headed)
         sessions = discover(cfg, page, course=args.course,
                             date_from=date_from, date_to=date_to)
     sessions = filter_sessions(sessions, time_from=args.time_from, time_to=args.time_to,
@@ -214,7 +214,7 @@ def _iter_lectures(cfg: Config, args, date_from: str, date_to: str):
     Playwright 全程留在主线程；处理线程只碰文件 / requests / ffmpeg。
     """
     with browser_session(cfg, headed=args.headed) as (ctx, page):
-        ensure_logged_in(page, cfg, headed=args.headed, interactive=args.headed)
+        page = ensure_logged_in(page, cfg, headed=args.headed, interactive=args.headed)
         sessions = discover(cfg, page, course=args.course,
                             date_from=date_from, date_to=date_to)
         sessions = filter_sessions(sessions, time_from=args.time_from, time_to=args.time_to,

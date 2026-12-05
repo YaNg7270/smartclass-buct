@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from smartclass import gateway                          # noqa: E402
-from smartclass.config import Config                    # noqa: E402
+from smartclass.config import Config, load_config       # noqa: E402
 
 
 class FakeResp:
@@ -221,6 +221,22 @@ def test_transcription_upload_and_chat_inheritance(monkeypatch, tmp_path):
     assert calls == [(cfg.asr.gateway_url, {"Authorization": "Bearer speech-key"},
                       {"model": "main", "language": "zh"}, "sample.mp3", b"sample audio", "audio/mpeg")]
     assert gateway.endpoint(cfg, "digest") == ("https://speech.example/v1/chat/completions", "speech-key")
+
+
+def test_example_routes_all_qwen_stages_with_one_workspace_key(monkeypatch):
+    """按模板只填写一次百炼地址和密钥，转写、课件和归纳即可使用各自的接口。"""
+    monkeypatch.delenv("SCLS_GATEWAY_URL", raising=False)
+    monkeypatch.delenv("SCLS_GATEWAY_KEY", raising=False)
+    cfg = load_config(str(Path(__file__).resolve().parents[1] / "config.example.toml"))
+    cfg.asr.gateway_url = "https://workspace.example/api/v1"
+    cfg.asr.gateway_key = "test-key"
+    assert gateway.models_for(cfg, "asr") == ["qwen-audio-3.1-asr-flash"]
+    assert gateway.endpoint(cfg, "asr") == (
+        cfg.asr.gateway_url + gateway.DASHSCOPE_GENERATION, "test-key")
+    for stage in ("vision", "digest"):
+        assert gateway.models_for(cfg, stage) == ["qwen4-max"]
+        assert gateway.endpoint(cfg, stage) == (
+            "https://workspace.example/compatible-mode/v1/chat/completions", "test-key")
 
 
 def test_ocr_and_summary_route_to_independent_endpoints(monkeypatch, tmp_path):

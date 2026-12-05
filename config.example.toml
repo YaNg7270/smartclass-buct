@@ -55,25 +55,25 @@ whisper_bin = "whisper"
 interval_seconds = 45        # 抽帧间隔（秒）
 width = 1280                 # 抽帧宽度
 batch = 8                    # 每次请求送几张图
-model = ""                   # 支持图片输入的聊天模型
+model = "qwen4-max"           # 从课堂截图识别课件文字
 max_tokens = 4000
 dedupe = true                # 去掉几乎没变化的相邻帧
 dedupe_threshold = 3         # 256 bit dHash 汉明距离 ≤ 此值视为同一张（越小越保守）
 # 主模型失败（空结果 / HTTP 错误）时依次尝试这些模型
 fallback_models = []
-gateway_url = "https://chat.example.invalid/v1"  # 替换为原课件识别服务的聊天 API 地址
-gateway_key = ""             # 填课件识别服务自己的密钥
-inherit_key = false
+gateway_url = ""             # 由 [asr] 的百炼地址推导同一业务空间的聊天端点
+gateway_key = ""             # 同源时使用 [asr] 的密钥
+inherit_key = true
 
 [digest]
 # 整课级归纳（作业要求 / 课堂笔记 / 课程总览）
-model = ""                   # 生成作业、笔记和课程总览的聊天模型
+model = "qwen4-max"           # 生成作业要求、笔记和课程总览
 max_tokens = 8000
 # 主模型失败时依次尝试这些模型
 fallback_models = []
-gateway_url = "https://chat.example.invalid/v1"  # 替换为原笔记服务的聊天 API 地址
-gateway_key = ""             # 填笔记服务自己的密钥
-inherit_key = false
+gateway_url = ""             # 与课件识别共用百炼聊天端点
+gateway_key = ""
+inherit_key = true
 
 [review]
 # 把已有笔记整理成 Obsidian 复习资料（MOC + 每讲一页），位于 data/<课程>/复习/

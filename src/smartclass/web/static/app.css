@@ -67,7 +67,7 @@ h3.sec { margin: 18px 0 6px; color: var(--accent); font-size: 15px; }
 .badge.miss { color: var(--warn); border-color: #fde68a; background: #fffbeb; }
 
 .job-form .row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 10px; align-items: end; }
-.job-form .row[hidden] { display: none; }
+.job-form .row[hidden], .job-form label[hidden] { display: none; }
 .job-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .job-form label.grow { flex: 1; }
 .job-form label.grow input { width: 100%; }

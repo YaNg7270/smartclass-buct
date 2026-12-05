@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -173,6 +174,69 @@ def test_login_needed_banner_state(tmp_path, monkeypatch):
     assert client.get("/api/status").get_json()["login_needed"] is False
 
 
+# ---- 复习资料 --------------------------------------------------------------- #
+
+def _mk_review(root: Path) -> Path:
+    out = root / COURSE / "复习"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "README.md").write_text("# 复习索引\n\n见 [[课程总览]]\n", encoding="utf-8")
+    (out / "01-2026-10-16.md").write_text(
+        "# 第 1 讲\n\n## 课堂笔记\n\n秩的定义\n\n## 作业要求\n\n完成第一题\n",
+        encoding="utf-8")
+    return out
+
+
+def test_review_page_lists_pages(tmp_path, monkeypatch):
+    client, _ = _client(tmp_path, monkeypatch)
+    out = _mk_review(tmp_path)
+    (out / "README.md").write_text(
+        "# 复习索引\n\n| 讲次 | 日期 |\n| --- | --- |\n| 01 | 2026-10-16 |\n\n"
+        "<em data-test=probe>原始标签</em>\n",
+        encoding="utf-8",
+    )
+    resp = client.get(f"/review/{COURSE}")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "复习" in html and "01-2026-10-16" in html
+    assert "课堂笔记" in html and "作业要求" in html
+    assert html.index("<h2>README</h2>") < html.index("<h2>01-2026-10-16</h2>")
+    assert "<table>" in html and "<th>讲次</th>" in html
+    assert "<em data-test=probe>" not in html and "&lt;em data-test=probe&gt;" in html
+
+
+def test_review_page_404_without_dir(tmp_path, monkeypatch):
+    client, _ = _client(tmp_path, monkeypatch)
+    assert client.get(f"/review/{COURSE}").status_code == 404
+    assert client.get("/review/不存在的课").status_code == 404
+
+
+def test_review_page_empty_dir_hint(tmp_path, monkeypatch):
+    client, _ = _client(tmp_path, monkeypatch)
+    (tmp_path / COURSE / "复习").mkdir(parents=True, exist_ok=True)
+    html = client.get(f"/review/{COURSE}").get_data(as_text=True)
+    assert "还没有复习资料" in html and "scls review" in html
+
+
+def test_course_page_links_review_only_when_generated(tmp_path, monkeypatch):
+    client, _ = _client(tmp_path, monkeypatch)
+    assert "/review/" not in client.get(f"/course/{COURSE}").get_data(as_text=True)
+    _mk_review(tmp_path)
+    assert 'href="/review/' in client.get(f"/course/{COURSE}").get_data(as_text=True)
+
+
+def test_course_and_review_links_encode_course_name(tmp_path, monkeypatch):
+    """课程名可以包含 URL 保留字符，往返链接都要保留完整课程名。"""
+    client, _ = _client(tmp_path, monkeypatch)
+    _mk_review(tmp_path)
+    course = "材料#1%实验"
+    (tmp_path / COURSE).rename(tmp_path / course)
+    encoded = quote(course, safe="")
+    course_path = f"/course/{encoded}"
+    review_path = f"/review/{encoded}"
+    assert f'href="{review_path}"' in client.get(course_path).get_data(as_text=True)
+    assert f'href="{course_path}"' in client.get(review_path).get_data(as_text=True)
+
+
 # ---- 运行控制 API -------------------------------------------------------------- #
 
 class FakeProc:
@@ -220,6 +284,28 @@ def test_api_job_run_whitelist_argv(tmp_path, monkeypatch):
     assert "--dry-run" in argv and "--no-slides" in argv
     assert "--force" not in argv and "--headed" not in argv and "evil" not in " ".join(argv)
     assert FakeProc.instances[0].cwd == str(REPO_ROOT)
+
+
+def test_api_job_review_verb_argv(tmp_path, monkeypatch):
+    client, _ = _client(tmp_path, monkeypatch)
+    _patch_popen(monkeypatch)
+
+    resp = client.post("/api/job", json={
+        "verb": "review", "course": COURSE, "dry_run": True,
+        "no_overview": True, "evil": "--headed",
+    })
+    assert resp.status_code == 200 and resp.get_json()["ok"] is True
+    argv = FakeProc.instances[0].argv
+    assert argv[:4] == [sys.executable, "-m", "smartclass.cli", "review"]
+    assert argv[argv.index("--course") + 1] == COURSE
+    assert "--dry-run" in argv and "--no-overview" in argv
+    assert "evil" not in " ".join(argv)
+
+    # 不带 --course = 所有课程（先让上一个任务结束，单活跃任务限制）
+    FakeProc.instances[0].returncode = 0
+    client.post("/api/job", json={"verb": "review", "force": True})
+    assert "--course" not in FakeProc.instances[1].argv
+    assert "--force" in FakeProc.instances[1].argv
 
 
 def test_api_job_validation_errors(tmp_path, monkeypatch):

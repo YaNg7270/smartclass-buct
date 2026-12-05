@@ -1,6 +1,6 @@
 # smartclass-buct（`scls`）
 
-`main` 开发北京化工大学课堂录播的无头命令行工具。按课程和日期抓取录播后，用百炼 Qwen 转写语音，整理课件、作业要求和课堂笔记，也可生成 Obsidian 复习资料。Windows Portable 桌面版已暂停开发，保存在分支 `portable/frozen-2026-11-13`。
+`main` 开发北京化工大学课堂录播的无头命令行工具。按课程和日期抓取录播后，用百炼 Qwen 转写语音、识别课件、整理作业要求和课堂笔记，也可生成 Obsidian 复习资料。Windows Portable 桌面版已暂停开发，保存在分支 `portable/frozen-2026-11-13`。
 
 > 仅用于处理本人在校平台上有权限访问的课程录播，供个人复习使用。
 > 工具不会代填账号密码/验证码，登录一律由本人手工完成。
@@ -14,7 +14,7 @@ python -m pip install -e .
 python -m playwright install chromium
 ```
 
-首次配置时，将 `config.example.toml` 复制为 `smartclass.toml`。已有该文件时直接编辑。模板的 `[asr]` 使用百炼 `dashscope` 协议和 `qwen-audio-3.1-asr-flash` 模型。按北京业务空间 CSV 填写 `dashScope` 地址和 `apiKey`，在 `[vision]` 和 `[digest]` 分别填写课件和笔记服务的地址、密钥及模型。个人密钥只写入本机配置。[配置说明](docs/项目文档.md#42-最小配置)
+首次配置时，将 `config.example.toml` 复制为 `smartclass.toml`。在本机配置的 `[asr]` 中，把百炼北京业务空间 CSV 的 `dashScope` 填入 `gateway_url`，把 `apiKey` 填入 `gateway_key`。模板使用 `qwen-audio-3.1-asr-flash` 转写语音，`[vision]` 和 `[digest]` 共用这份密钥，由 `qwen4-max` 识别课件、整理作业和笔记、生成复习总览。已有配置可按最小配置示例更新三个模型设置。[配置说明](docs/项目文档.md#42-最小配置)
 
 ### 快速开始
 
@@ -124,6 +124,8 @@ scls review                              # 所有课程
 按文件名解析，不需要插件）；`课程总览` 里的「重点与考点清单」是任务框，
 可在阅读视图里直接勾选。想在 `run/daily/resume` 之后自动更新，设 `[review] auto = true`。
 
+也可以在 `scls serve` 首页选择 `review` 生成资料，再到课程页打开「复习资料」浏览。
+
 旧布局（`<日期>/<时段>/`）用 `scls migrate-layout` 一次性扁平化；先加 `--dry-run`
 可以预览要移动的文件，迁移是幂等的。
 
@@ -165,7 +167,7 @@ scls resume --dir "data/物理化学(Ⅰ)"              # 只读本地文件，�
 scls resume --dir "data/物理化学(Ⅰ)/2026-09-04"
 ```
 
-`resume` 直接读 `lecture.json` 与 `parts/*/videos/*.mp4`，按已有缓存续跑。切换到百炼后，新录音使用 Qwen。要用 Qwen 重转已经处理完的一讲并更新笔记，请指定该讲的日期目录并使用 `scls resume --dir "<日期目录>" --force --no-slides --keep-video original`。
+`resume` 直接读 `lecture.json` 与 `parts/*/videos/*.mp4`，普通续跑会复用已有结果。要按新的 Qwen 配置重新转写、识别课件并生成作业和笔记，执行 `scls resume --dir "<日期目录>" --force --keep-video original`。如果只需重做转写和归纳，可加 `--no-slides` 复用已有课件文字。
 
 ## 筛选与切片粒度
 
@@ -236,7 +238,7 @@ scls prune --keep-video compressed      # 对历史数据补做
 原来同一节要 **16~18 分钟**。加上 GPU 压缩约 4~5 分钟/节，5 节整课约 20 分钟。
 这次测试使用旧的 Gemini 转写配置。`gemini-3-flash` 转写一个 10 分钟音频块用时 **7~13 秒**，`gemini-3.8-flash-high` 用时 **49 秒**。要测当前 Qwen 配置的耗时，可使用下方的 `scls bench`。
 
-如果网关只允许串行（`gateway=1`），仍有约 2 倍（主要靠阶段重叠和去重）。
+当时将网关并发限制为 1 后，阶段重叠和去重仍使处理速度提高了约一倍。
 
 ### 先测一下你的网关能吃多少并发
 

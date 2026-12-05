@@ -11,9 +11,9 @@ from markdown_it import MarkdownIt
 
 
 def render_md(text: str) -> str:
-    """作业要求/课堂笔记的 Markdown → HTML。markdown-it-py 不可用时退化为转义 <pre>。"""
+    """把作业、笔记和复习资料中的 Markdown 转为 HTML，转义正文中的原始 HTML。"""
     try:
-        return MarkdownIt().render(text or "")
+        return MarkdownIt("commonmark", {"html": False}).enable("table").render(text or "")
     except Exception:
         return f"<pre>{html.escape(text or '')}</pre>"
 
