@@ -30,6 +30,7 @@ def stream_height(cfg: Config, path: Path) -> int:
         [cfg.paths.ffprobe, "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=height", "-of", "default=nw=1:nk=1", str(path)],
         capture_output=True, text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
         return int(proc.stdout.strip())

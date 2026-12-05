@@ -91,6 +91,15 @@ QPushButton#weekButton { font-size: 22px; padding: 0 7px; min-width: 17px; }
 QCheckBox { padding: 3px 0; spacing: 8px; }
 QCheckBox:focus { outline: 1px solid #1461e2; }
 QCheckBox:disabled { color: #687588; }
+QProgressBar#processingProgress {
+    background: #e3eafb;
+    border: 0;
+    border-radius: 3px;
+}
+QProgressBar#processingProgress::chunk {
+    background: #155ce3;
+    border-radius: 3px;
+}
 QScrollArea#calendarScroll QPushButton#course {
     text-align: left;
     padding: 2px 6px;

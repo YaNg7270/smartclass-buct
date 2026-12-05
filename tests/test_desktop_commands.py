@@ -97,6 +97,7 @@ def test_jury_start_does_not_open_model_settings_and_rechecks_expiry(tmp_path, m
     file.write_text(f'[paths]\nruns_root = "{tmp_path.as_posix()}"\n', encoding="utf-8")
     app = QApplication.instance() or QApplication([])
     window = CompetitionWindow(load_config(str(file)))
+    monkeypatch.setattr(window, "_output_directory", lambda: tmp_path / "输出资料")
     calls = []
     monkeypatch.setattr(window, "_launch", lambda verb, args, message: calls.append((verb, args)))
 
@@ -110,9 +111,43 @@ def test_jury_start_does_not_open_model_settings_and_rechecks_expiry(tmp_path, m
                         "start": "08:00", "end": "09:35"})
         window._start()
         assert calls[0][0] == "run" and calls[0][1][2:4] == ["--lecture-id", "fixture"]
+        assert calls[0][1][4:6] == ["--out", str(tmp_path / "输出资料")]
         write_profile(-1)
         window._start()
         assert len(calls) == 1 and "已到期" in window.detail.text()
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_competition_save_choices_use_desktop_and_exe_folders(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from smartclass.desktop import competition
+
+    desktop = tmp_path / "重定向的桌面"
+    executable = tmp_path / "移动后的软件"
+    monkeypatch.setattr(competition.QStandardPaths, "writableLocation", lambda _kind: str(desktop))
+    monkeypatch.setattr(competition, "portable_root", lambda: executable)
+    app = QApplication.instance() or QApplication([])
+    cfg = Config()
+    cfg.paths.runs_root = str(tmp_path / "内部状态")
+    window = competition.CompetitionWindow(cfg)
+    try:
+        assert window.destination.currentText() == "桌面"
+        assert window._prepare_output() == desktop / competition.OUTPUT_FOLDER
+        window.destination.setCurrentIndex(window.destination.findData("software"))
+        target = window._prepare_output()
+        assert target == executable / competition.OUTPUT_FOLDER
+        assert target.is_dir() and not list(target.iterdir())
+        assert not Path(cfg.paths.runs_root).exists()
+
+        blocked = tmp_path / "不是目录"
+        blocked.write_text("fixture", encoding="utf-8")
+        monkeypatch.setattr(competition, "portable_root", lambda: blocked)
+        assert window._prepare_output() is None
+        assert "桌面" in window.detail.text()
     finally:
         window.close()
         window.deleteLater()
@@ -236,6 +271,7 @@ def test_competition_desktop_selects_exact_course_and_displays_results(tmp_path,
     from types import SimpleNamespace
 
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import QApplication
     from smartclass.desktop.competition import CompetitionWindow, CourseButton
 
@@ -253,6 +289,7 @@ def test_competition_desktop_selects_exact_course_and_displays_results(tmp_path,
 
     state = {"running": False, "exit_code": 0, "log_file": "", "log_tail": []}
     window = CompetitionWindow(cfg)
+    monkeypatch.setattr(window, "_output_directory", lambda: tmp_path / "输出资料")
     window.jobs = SimpleNamespace(start=launch, status=lambda: state)
     try:
         window.show()
@@ -287,13 +324,27 @@ def test_competition_desktop_selects_exact_course_and_displays_results(tmp_path,
         assert window.stop.isEnabled() and not window.start.isEnabled()
         state.update(running=True, log_tail=["SCLS_STAGE: 下载录播"])
         window._poll()
-        assert "下载录播" in window.detail.text()
+        assert "下载录播" in window.detail.text() and not window.progress.isHidden()
+        state.update(log_tail=["SCLS_STAGE: 转写与课件识别", 'SCLS_PROGRESS: {"done": 1, "total": 2}'])
+        window._poll()
+        assert "已完成 1/2 个小节" in window.detail.text() and window.progress.value() == 1
+        state.update(log_tail=[*state["log_tail"], "SCLS_STAGE: 生成笔记与作业"])
+        window._poll()
+        assert window.progress.maximum() == 0 and "第 4/5 步" in window.progress_label.text()
 
-        result = {"directory": str(tmp_path), "notes": str(tmp_path / "notes.md"), "homework": None}
+        note = tmp_path / "notes.md"
+        note.write_text(r"课堂公式 $\frac{a}{b}$", encoding="utf-8")
+        result = {"directory": str(tmp_path), "notes": str(note), "homework": None}
         Path(args[-1]).write_text(json.dumps(result), encoding="utf-8")
         state.update(running=False)
         window._poll()
         assert window.result == result and window.notes.isVisible() and window.homework.isHidden()
+        assert window.progress.isHidden()
+        browser = []
+        monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: browser.append(url.toLocalFile()) or True)
+        window.notes.click()
+        assert [Path(value) for value in browser] == [window.reports["notes"]]
+        assert "<mfrac>" in window.reports["notes"].read_text(encoding="utf-8")
 
         window.campus.click()
         state.update(exit_code=2)

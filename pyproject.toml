@@ -18,7 +18,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-desktop = ["PySide6-Addons>=6.7,<7"]
+desktop = [
+    "PySide6-Addons>=6.7,<7",
+    "mdit-py-plugins>=0.7,<1",
+    "latex2mathml>=3.81.1,<4",
+]
 
 [project.scripts]
 scls = "smartclass.cli:main"

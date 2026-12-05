@@ -15,7 +15,8 @@ def _log(msg: str) -> None:
 
 
 def _run(cmd: list[str]) -> None:
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if proc.returncode != 0:
         raise RuntimeError(
             f"命令失败：{' '.join(cmd[:6])}...\n{proc.stderr[-800:]}"
@@ -33,6 +34,7 @@ def duration(cfg: Config, path: Path) -> float:
         [cfg.paths.ffprobe, "-v", "error", "-show_entries", "format=duration",
          "-of", "default=nw=1:nk=1", str(path)],
         capture_output=True, text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
         return float(proc.stdout.strip())

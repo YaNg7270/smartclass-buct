@@ -50,7 +50,8 @@ def _probe(cfg: Config, kind: str) -> bool:
            "-f", "lavfi", "-i", "color=c=black:s=320x180:d=0.2",
            "-frames:v", "3", "-an", "-c:v", name, *args, "-f", "null", "-"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=20)
+        proc = subprocess.run(cmd, capture_output=True, timeout=20,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return proc.returncode == 0
     except Exception:
         return False

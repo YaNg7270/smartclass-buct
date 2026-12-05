@@ -203,6 +203,7 @@ def _whisper_transcribe(cfg: Config, chunk: audio_mod.Chunk, outdir: Path) -> st
              "--language", "zh", "--output_format", "txt", "--output_dir", str(outdir),
              "--verbose", "False"],
             capture_output=True, text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode != 0:
             raise RuntimeError(f"whisper 失败：{proc.stderr[-500:]}")

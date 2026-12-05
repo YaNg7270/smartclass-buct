@@ -3,31 +3,35 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Event, Thread
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout,
-    QHBoxLayout, QMainWindow, QMessageBox, QPushButton, QSizePolicy, QTextBrowser,
+    QHBoxLayout, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSizePolicy, QTextBrowser,
     QVBoxLayout, QWidget,
 )
 
 from .. import gateway
-from ..config import load_config
-from ..runtime import bundled_file
+from ..config import REPO_ROOT, load_config
+from ..runtime import bundled_file, portable_root
 from ..state import log_dir, state_dir
 from ..web.jobs import JobManager
 from .demo import demo_lectures, run_demo
 from .paper import ASSETS, button, icon, label, scroll_page
 from .preferences import Preferences
+from .report import export_report
 
 
 DAYS = "一二三四五六日"
 STAGE_PREFIX = "SCLS_STAGE: "
+PROGRESS_PREFIX = "SCLS_PROGRESS: "
+OUTPUT_FOLDER = "课堂手记资料"
 
 
 def monday_of(day: date) -> date:
@@ -150,6 +154,7 @@ class CompetitionWindow(QMainWindow):
         self.demo_cancel = None
         self.stopping = False
         self.result = {}
+        self.reports: dict[str, Path] = {}
         self.latest_log = ""
 
         self.setWindowTitle("课堂手记")
@@ -175,7 +180,7 @@ class CompetitionWindow(QMainWindow):
         main.addLayout(content, 1)
 
         self.grid.selected.connect(self._select)
-        self.demo_stage.connect(self.detail.setText)
+        self.demo_stage.connect(self._show_demo_progress)
         self.demo_finished.connect(self._demo_done)
         self.timer = QTimer(self)
         self.timer.setInterval(250)
@@ -209,6 +214,14 @@ class CompetitionWindow(QMainWindow):
         column.setSpacing(12)
         settings, form = panel()
         form.addWidget(label("处理设置", "heading"))
+        form.addWidget(label("保存位置", "caption"))
+        self.destination = QComboBox()
+        self.destination.addItem("桌面", "desktop")
+        self.destination.addItem("软件旁", "software")
+        self.destination.setAccessibleName("保存位置")
+        self.destination.currentIndexChanged.connect(self._describe_output)
+        self._describe_output()
+        form.addWidget(self.destination)
         form.addWidget(label("录制画面", "caption"))
         self.tracks = QComboBox()
         self.tracks.addItem("课件画面", "vga")
@@ -284,7 +297,19 @@ class CompetitionWindow(QMainWindow):
         horizontal.addWidget(self.stop, alignment=Qt.AlignmentFlag.AlignVCenter)
         box.addLayout(horizontal)
         self.detail = label("从右下方课表点击一节录播。", "quiet")
-        box.addWidget(self.detail)
+        status = QHBoxLayout()
+        status.addWidget(self.detail, 1)
+        self.progress_label = label("", "quiet")
+        self.progress_label.setWordWrap(False)
+        status.addWidget(self.progress_label)
+        box.addLayout(status)
+        self.progress = QProgressBar()
+        self.progress.setObjectName("processingProgress")
+        self.progress.setAccessibleName("任务进度")
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(7)
+        self.progress.setRange(0, 0)
+        box.addWidget(self.progress)
         return card
 
     def _calendar(self):
@@ -333,6 +358,38 @@ class CompetitionWindow(QMainWindow):
     def _toggle_advanced(self, checked):
         self.advanced.setText("高级设置  ▴" if checked else "高级设置  ▾")
         self.advanced_fields.setVisible(checked)
+
+    def _output_directory(self) -> Path:
+        if self.destination.currentData() == "software":
+            parent = portable_root() or REPO_ROOT
+        else:
+            location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+            if not location:
+                raise OSError("未找到桌面目录。")
+            parent = Path(location)
+        return (parent / OUTPUT_FOLDER).resolve()
+
+    def _describe_output(self):
+        try:
+            target = str(self._output_directory())
+        except OSError:
+            target = "未找到桌面目录，请选择「软件旁」。"
+        self.destination.setToolTip(target)
+
+    def _prepare_output(self) -> Path | None:
+        try:
+            target = self._output_directory()
+            target.mkdir(parents=True, exist_ok=True)
+            # 提前确认该位置可写，避免处理结束后才发现结果没有落盘。
+            with NamedTemporaryFile(prefix=".scls-", dir=target):
+                pass
+            return target
+        except OSError:
+            alternative = "桌面" if self.destination.currentData() == "software" else "软件旁"
+            self.detail.setText(f"无法写入所选位置。请改选「{alternative}」后重试。")
+            if not self.result:
+                self.result_note.setText("请选择可写的保存位置。")
+            return None
 
     def _enter_demo(self):
         if self.mode != "demo":
@@ -398,6 +455,7 @@ class CompetitionWindow(QMainWindow):
         busy = bool(self.process)
         for control in (self.demo, self.campus, self.slides, self.digest, self.preferences):
             control.setEnabled(not busy)
+        self.destination.setEnabled(not busy)
         live_ready = self.mode == "campus" and self.verified
         self.tracks.setEnabled(not busy and live_ready)
         self.retention.setEnabled(not busy and live_ready)
@@ -418,6 +476,8 @@ class CompetitionWindow(QMainWindow):
         self.start.setEnabled(not busy and self.selection is not None)
         self.stop.setEnabled(busy and not self.stopping)
         self.stop.setText("停止中…" if self.stopping else "停止")
+        self.progress.setVisible(busy)
+        self.progress_label.setVisible(busy and bool(self.progress_label.text()))
         self.notes.setVisible(bool(self.result.get("notes")))
         self.homework.setVisible(bool(self.result.get("homework")))
         self.directory.setEnabled(bool(self.result.get("directory")))
@@ -437,6 +497,7 @@ class CompetitionWindow(QMainWindow):
             return
         self.detail.setText(message)
         self.process = verb
+        self._reset_progress()
         self._update_controls()
         self.timer.start()
 
@@ -458,10 +519,7 @@ class CompetitionWindow(QMainWindow):
         self.latest_log = status["log_file"]
         if status["running"]:
             if not self.stopping:
-                for line in reversed(status["log_tail"]):
-                    if line.startswith(STAGE_PREFIX):
-                        self.detail.setText(line[len(STAGE_PREFIX):] + "…")
-                        break
+                self._show_run_progress(status["log_tail"])
             return
         self.timer.stop()
         verb, self.process = self.process, ""
@@ -496,6 +554,50 @@ class CompetitionWindow(QMainWindow):
             self._failure(verb)
         self._update_controls()
 
+    def _reset_progress(self):
+        self.progress.setRange(0, 0)
+        self.progress_label.clear()
+
+    def _show_run_progress(self, lines):
+        if self.process != "run":
+            return
+        stages = ["查找录播", "下载录播", "转写与课件识别" if self.slides.isChecked() else "转写课堂音频"]
+        if self.digest.isChecked():
+            stages.append("生成笔记与作业")
+        stages.append("整理文件")
+        counts = None
+        for line in reversed(lines):
+            if counts is None and line.startswith(PROGRESS_PREFIX):
+                try:
+                    event = json.loads(line[len(PROGRESS_PREFIX):])
+                    done, total = event["done"], event["total"]
+                    if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
+                        counts = (done, total)
+                except (ValueError, TypeError, KeyError):
+                    pass
+            if line.startswith(STAGE_PREFIX):
+                phase = line[len(STAGE_PREFIX):]
+                if phase in stages:
+                    self.detail.setText(phase + "…")
+                    self.progress_label.setText(f"第 {stages.index(phase) + 1}/{len(stages)} 步")
+                    self.progress_label.show()
+                    if phase == stages[2] and counts:
+                        done, total = counts
+                        self.detail.setText(f"{phase} · 已完成 {done}/{total} 个小节")
+                        self.progress.setRange(0, total)
+                        self.progress.setValue(done)
+                    else:
+                        self.progress.setRange(0, 0)
+                return
+
+    def _show_demo_progress(self, message):
+        if self.process != "demo" or self.stopping:
+            return
+        self.detail.setText(message)
+        step = 1 if "编码" in message else 2
+        self.progress_label.setText(f"第 {step}/2 步")
+        self.progress_label.show()
+
     def _failure(self, verb, reason=""):
         if verb == "login":
             self.detail.setText("登录未完成。检查网络，或点击「校园登录」再试一次。")
@@ -516,7 +618,9 @@ class CompetitionWindow(QMainWindow):
         self.result_note.setText("此前完成的资料仍可查看。" if self.result else "正在准备本节课程…")
         self._update_controls()
         if self.mode == "demo":
-            self._start_demo()
+            target = self._prepare_output()
+            if target is not None:
+                self._start_demo(target)
             return
 
         modalities = ["asr"]
@@ -541,7 +645,11 @@ class CompetitionWindow(QMainWindow):
             else:
                 self.detail.setText("真实录播处理服务未就绪。可体验离线示例，或在高级设置中配置服务。")
             return
+        target = self._prepare_output()
+        if target is None:
+            return
         args = ["--date", self.selection["date"], "--lecture-id", self.selection["id"],
+                "--out", str(target),
                 "--tracks", self.tracks.currentData(), "--keep-video", self.retention.currentData()]
         if not self.slides.isChecked():
             args.append("--no-slides")
@@ -549,16 +657,18 @@ class CompetitionWindow(QMainWindow):
             args.append("--no-digest")
         self._launch("run", args, "正在准备本节录播…")
 
-    def _start_demo(self):
+    def _start_demo(self, target):
         self.process = "demo"
         self.demo_cancel = Event()
         self.detail.setText("正在准备离线示例…")
+        self._reset_progress()
         self._update_controls()
         lecture, slides, digest = self.selection, self.slides.isChecked(), self.digest.isChecked()
+        cfg = replace(self.cfg, paths=replace(self.cfg.paths, runs_root=str(target)))
 
         def work():
             try:
-                payload = run_demo(self.cfg, lecture, slides=slides, digest=digest,
+                payload = run_demo(cfg, lecture, slides=slides, digest=digest,
                                    progress=self.demo_stage.emit, cancelled=self.demo_cancel.is_set)
             except (OSError, RuntimeError, ValueError) as exc:
                 self.demo_finished.emit(None, str(exc))
@@ -592,6 +702,7 @@ class CompetitionWindow(QMainWindow):
         else:
             return
         self.stopping = True
+        self._reset_progress()
         if self.process == "run":
             self.result_note.setText("此前完成的资料仍可查看。" if self.result else "本节处理已停止。")
         self.detail.setText("正在停止…")
@@ -599,7 +710,18 @@ class CompetitionWindow(QMainWindow):
 
     def _finished(self, payload):
         self.result = payload
-        self.result_note.setText("离线示例已生成" if self.mode == "demo" else "本节资料已生成")
+        self.reports = {}
+        for kind, title in (("notes", "课堂笔记"), ("homework", "作业要求")):
+            path = payload.get(kind)
+            if path and Path(path).is_file():
+                try:
+                    self.reports[kind] = export_report(Path(path), title)
+                except (OSError, ValueError, UnicodeError):
+                    continue  # Markdown 原稿仍可从窗口或资料文件夹查看
+        if self.reports:
+            self.result_note.setText("资料已生成，可打开网页查看")
+        else:
+            self.result_note.setText("离线示例已生成" if self.mode == "demo" else "本节资料已生成")
         self.detail.setText("处理完成。在左侧打开笔记、作业或资料文件夹。")
 
     def _open_preferences(self):
@@ -612,6 +734,9 @@ class CompetitionWindow(QMainWindow):
         dialog.exec()
 
     def _open_markdown(self, kind, title):
+        report = self.reports.get(kind)
+        if report and report.is_file() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(report))):
+            return
         dialog = QDialog(self)
         dialog.setWindowTitle(title)
         dialog.resize(680, 550)

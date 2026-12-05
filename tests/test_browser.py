@@ -398,9 +398,13 @@ def test_desktop_run_processes_only_the_selected_lecture(tmp_path, monkeypatch, 
         assert Path(payload["directory"]) == tmp_path / "课程资料" / course / date
         assert Path(payload["notes"]).read_text(encoding="utf-8") == "测试笔记"
         assert Path(payload["homework"]).read_text(encoding="utf-8") == "测试作业"
-        stages = [line for line in capsys.readouterr().out.splitlines() if line.startswith("SCLS_STAGE: ")]
+        output = capsys.readouterr().out.splitlines()
+        stages = [line for line in output if line.startswith("SCLS_STAGE: ")]
         assert stages == [f"SCLS_STAGE: {name}" for name in (
             "查找录播", "下载录播", "转写与课件识别", "生成笔记与作业", "整理文件")]
+        progress = [json.loads(line.removeprefix("SCLS_PROGRESS: "))
+                    for line in output if line.startswith("SCLS_PROGRESS: ")]
+        assert progress == [{"done": done, "total": 2} for done in range(3)]
         prepare_lecture.assert_called_once()
         assert [part.new_id for part in prepare_lecture.call_args.args[4].parts] == [
             "afternoon-b", "afternoon-a"]
@@ -415,11 +419,40 @@ def test_desktop_run_processes_only_the_selected_lecture(tmp_path, monkeypatch, 
         assert json.loads(run_result.read_text(encoding="utf-8")) == {
             "directory": payload["directory"], "notes": None, "homework": None,
         }
-        stages = [line for line in capsys.readouterr().out.splitlines() if line.startswith("SCLS_STAGE: ")]
+        output = capsys.readouterr().out.splitlines()
+        stages = [line for line in output if line.startswith("SCLS_STAGE: ")]
         assert stages == [f"SCLS_STAGE: {name}" for name in (
             "查找录播", "下载录播", "转写课堂音频", "整理文件")]
+        progress = [json.loads(line.removeprefix("SCLS_PROGRESS: "))
+                    for line in output if line.startswith("SCLS_PROGRESS: ")]
+        assert progress == [{"done": 0, "total": 1}, {"done": 1, "total": 1}]
     finally:
         cli.scheduler.shutdown()
+
+
+def test_desktop_progress_requires_ocr_completion(tmp_path, monkeypatch, capsys):
+    """只有转写和课件识别都返回成功后才计入已完成小节。"""
+    cfg = Config()
+    cfg.paths.runs_root = str(tmp_path)
+    session = Session("fixture", date="2026-11-18", course="模拟课程", start="08:00", end="08:45")
+    lecture = cli.group_sessions([session])[0]
+    folder = cli.lecture_dir_for(cfg, lecture.course, lecture.date, lecture.span).ensure()
+    video = tmp_path / "sample.mp4"
+    video.write_bytes(b"synthetic fixture")
+    monkeypatch.setattr(cli.audio_mod, "extract_audio", Mock())
+    transcribe = Mock()
+    monkeypatch.setattr(cli.asr_mod, "transcribe", transcribe)
+    monkeypatch.setattr(cli.vision_mod, "scan", Mock(side_effect=RuntimeError("模拟 OCR 失败")))
+    args = cli.build_parser().parse_args([
+        "run", "--keep-video", "original", "--desktop-result", str(tmp_path / "结果.json"),
+    ])
+
+    with pytest.raises(RuntimeError, match="模拟 OCR 失败"):
+        cli._process_lecture(cfg, lecture, folder, {session.slot: video}, args)
+    transcribe.assert_called_once()
+    assert capsys.readouterr().out.splitlines() == [
+        "SCLS_STAGE: 转写与课件识别", 'SCLS_PROGRESS: {"done": 0, "total": 1}',
+    ]
 
 
 def test_desktop_empty_week_is_a_successful_listing(tmp_path, monkeypatch):

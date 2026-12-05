@@ -41,6 +41,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\dist\jury\SmartClass-Competition-W
 
 ## 启动
 
-评委下载 EXE 后双击打开。程序启动时会临时解包，建议系统临时目录至少保留 2 GB 可用空间。离线演示时点击「体验示例」，选一节课，再点「开始处理」。用评委版处理真实录播时，手动完成校园验证后即可选课并处理。普通版需要在高级设置中导入或填写获准使用的模型服务。配置、资料和日志位于 `%LOCALAPPDATA%\SmartClass-Competition`。
+评委下载 EXE 后双击打开。程序启动时会临时解包，建议系统临时目录至少保留 2 GB 可用空间。离线演示时点击「体验示例」，选一节课，再点「开始处理」。用评委版处理真实录播时，手动完成校园验证后即可选课并处理。普通版需要在高级设置中导入或填写获准使用的模型服务。
+
+成果保存在桌面或 EXE 所在目录的「课堂手记资料」，默认使用桌面。笔记和作业各有 Markdown 原稿及 HTML 阅读版，可用 Edge 或 Chrome 离线查看公式。配置、校园会话和日志位于 `%LOCALAPPDATA%\SmartClass-Competition`。
 
 随附组件的许可及源代码信息见 [第三方组件说明](THIRD-PARTY.md)。

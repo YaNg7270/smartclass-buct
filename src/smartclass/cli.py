@@ -131,6 +131,12 @@ def _desktop_stage(args, stage: str) -> None:
         print(f"SCLS_STAGE: {stage}", flush=True)
 
 
+def _desktop_progress(args, done: int, total: int) -> None:
+    if getattr(args, "desktop_result", None) is not None:
+        payload = json.dumps({"done": done, "total": total})
+        print(f"SCLS_PROGRESS: {payload}", flush=True)
+
+
 # --------------------------------------------------------------------------- #
 # login / list
 # --------------------------------------------------------------------------- #
@@ -324,7 +330,11 @@ def _process_lecture(cfg: Config, lec: Lecture, lec_dir: LectureDir,
 
     try:
         _desktop_stage(args, "转写课堂音频" if getattr(args, "no_slides", False) else "转写与课件识别")
-        for p in lec.sorted_parts():
+        parts = lec.sorted_parts()
+        total_parts = len(parts)
+        done_parts = 0
+        _desktop_progress(args, done_parts, total_parts)
+        for p in parts:
             video = videos.get(p.slot)
             if not video or not video.is_file():
                 continue
@@ -354,6 +364,8 @@ def _process_lecture(cfg: Config, lec: Lecture, lec_dir: LectureDir,
                 fo = pex.submit(do_ocr)
                 stats["asr"] += fa.result()
                 stats["ocr"] += fo.result()
+            done_parts += 1
+            _desktop_progress(args, done_parts, total_parts)
 
             # 本小节的音频/关键帧已就绪，立刻把压缩丢到后台，和下一小节重叠
             if compress_pool is not None:

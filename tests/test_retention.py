@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from smartclass import videoops                                   # noqa: E402
+from smartclass import asr, audio, hwaccel, videoops                # noqa: E402
 from smartclass.config import Config                              # noqa: E402
 
 
@@ -67,6 +67,27 @@ def test_ffprobe_available():
     cfg = _cfg()
     for exe in (cfg.paths.ffmpeg, cfg.paths.ffprobe):
         assert subprocess.run([exe, "-version"], capture_output=True).returncode == 0
+
+
+def test_background_media_helpers_hide_console(monkeypatch, tmp_path):
+    """从无控制台的桌面版启动媒体工具时，Windows 不再为子进程创建控制台。"""
+    cfg = _cfg()
+    path = tmp_path / "合成片段.mp4"
+    flags = []
+
+    def fake_run(args, *, creationflags, capture_output, **kwargs):
+        assert capture_output
+        flags.append(creationflags)
+        stdout = "180" if "-select_streams" in args else "12.5"
+        return subprocess.CompletedProcess(args, 0, stdout, "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    audio._run([cfg.paths.ffmpeg, "-version"])
+    assert audio.duration(cfg, path) == 12.5
+    assert videoops.stream_height(cfg, path) == 180
+    assert hwaccel._probe(cfg, "qsv")
+    assert asr._whisper_transcribe(cfg, audio.Chunk(path, 0, 12.5), tmp_path) == ""
+    assert flags == [getattr(subprocess, "CREATE_NO_WINDOW", 0)] * 5
 
 
 # ---- ASR 网关空结果回退 ------------------------------------------------ #

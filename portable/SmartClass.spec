@@ -10,6 +10,7 @@ from importlib.util import find_spec
 from PIL import Image
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
+from PyInstaller.utils.hooks import collect_data_files
 
 root = Path(SPECPATH).parent
 source = root / "src" / "smartclass"
@@ -21,6 +22,7 @@ if not (browser / "chrome.exe").is_file() or not (notices / "versions.txt").is_f
 assets = [(str(notices), "licenses"),
           (str(source / "web" / "templates"), "smartclass/web/templates"),
           (str(source / "web" / "static"), "smartclass/web/static")]
+assets += collect_data_files("latex2mathml", includes=["unimathsymbols.txt"])
 jury_profile_path = os.environ.get("SCLS_JURY_PROFILE")
 if jury_profile_path is not None:
     jury_profile = Path(jury_profile_path)
