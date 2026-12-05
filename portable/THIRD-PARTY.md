@@ -10,6 +10,7 @@
 | Chromium | The Chromium Authors；Win_x64 1681099。内附该快照 LICENSE。随附的 `chromium-credits.html` 是相同版本号 153.0.8010.0 的官方 Chrome for Testing 生成的补充声明。[对应源码](https://chromium.googlesource.com/chromium/src/+/78191f49f2fdc1da7adfa87a43d1bbdd5316bdf2) · [对应官方快照](https://storage.googleapis.com/chromium-browser-snapshots/Win_x64/1681099/chrome-win.zip)。 |
 | Playwright 与 Node 驱动 | Microsoft 和 Node.js 贡献者；附包内许可与第三方声明。[Playwright Python 源码](https://github.com/microsoft/playwright-python) · [Node.js 源码](https://github.com/nodejs/node)。 |
 | Python 依赖、PyInstaller 启动器 | 各自发行包内的许可文本列在 `python/`。 |
+| latex2mathml 及公式符号表 | 转换库采用 MIT，许可在 `latex2mathml-LICENSE.txt`。原样随附的 `unimathsymbols.txt` 由 Günter Milde 发布，采用 LPPL 1.3 或更高版本。 [库源码和符号表](https://github.com/roniemartinez/latex2mathml/tree/3.81.1) · [LPPL 1.3c](https://www.latex-project.org/lppl/lppl-1-3c/) |
 | Koboyo Icons | 窗口使用 Koboyo 的手绘 SVG 图标。[官方图标库](https://koboyo.com/icons) · [Koboyo Icons 许可](https://koboyo.com/icons/license)。 |
 
 如需替换 Qt、PySide6、Shiboken 及其插件，在 EXE 旁创建 `libraries/PySide6/` 和/或 `libraries/shiboken6/`，放入自行构建的 ABI 兼容 DLL、PYD 或插件。保持原 wheel 中的相对路径，例如 `libraries/PySide6/Qt6Core.dll`。退出程序后重新启动，携带版会先将这些文件复制到其临时解包目录，再加载 Qt。可为调试自行修改的 LGPL 库进行逆向工程。

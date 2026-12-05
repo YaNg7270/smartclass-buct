@@ -16,7 +16,9 @@ root = Path(SPECPATH).parent
 source = root / "src" / "smartclass"
 browser = root / "build" / "chromium-1681099" / "chrome-win"
 notices = root / "build" / "portable-inputs" / "licenses"
-if not (browser / "chrome.exe").is_file() or not (notices / "versions.txt").is_file():
+if (not (browser / "chrome.exe").is_file()
+        or any(not (notices / name).is_file()
+               for name in ("versions.txt", "latex2mathml-LICENSE.txt", "LPPL-1.3c.txt"))):
     raise SystemExit("请先运行 portable/prepare.py")
 
 assets = [(str(notices), "licenses"),

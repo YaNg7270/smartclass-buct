@@ -60,9 +60,13 @@ def prepare() -> None:
     shutil.copy2(Path(sys.base_prefix) / "LICENSE.txt", NOTICES / "CPython-LICENSE.txt")
     download("https://raw.githubusercontent.com/chromium/chromium/"
              "78191f49f2fdc1da7adfa87a43d1bbdd5316bdf2/LICENSE", NOTICES / "Chromium-LICENSE.txt")
-    for license_id in ("LGPL-3.0-only", "GPL-3.0-only", "LGPL-2.1-only"):
+    for license_id in ("LGPL-3.0-only", "GPL-3.0-only", "LGPL-2.1-only", "LPPL-1.3c"):
         download(f"https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/{license_id}.txt",
                  NOTICES / f"{license_id}.txt")
+    # latex2mathml 的 wheel 只声明 MIT，完整声明来自对应的上游发行标签。
+    latex_version = metadata.version("latex2mathml")
+    download(f"https://raw.githubusercontent.com/roniemartinez/latex2mathml/{latex_version}/LICENSE",
+             NOTICES / "latex2mathml-LICENSE.txt")
     # 官方 Chromium 快照的 credits 是占位页。使用相同 153.0.8010.0 版本
     # 官方 Chrome for Testing 的完整声明作为补充，只分发文本，不打包该浏览器。
     credits_zip = BUILD / "credits-153.0.8010.0.zip"
